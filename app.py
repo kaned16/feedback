@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 import base64
-import os
 import time
 import streamlit as st
 import streamlit.components.v1 as components
 from google import genai
+from google.genai import types
 
 # Configuracion de la pagina, titulo y favicon oficial de Cuarto Espacio
 st.set_page_config(
@@ -113,61 +113,27 @@ except Exception:
     st.error("Error: Configura tu GEMINI_API_KEY en los Secrets de Streamlit Cloud.")
 
 
-def run_oratory_feedback(file_bytes, ext: str, context_text: str):
-    remote_file = None
-    temp_path = None
-    try:
-        temp_path = os.path.join("/tmp", f"grabacion_oratoria_{int(time.time())}.{ext}")
-        with open(temp_path, "wb") as f:
-            f.write(file_bytes)
+def run_fast_feedback(raw_bytes: bytes, mime_type: str, context_text: str) -> str:
+    context_line = (
+        f'Contexto indicado por el usuario: "{context_text}".'
+        if context_text
+        else "No se indico un contexto especifico; evalua el arranque de una exposicion general."
+    )
 
-        remote_file = client.files.upload(file=temp_path)
+    prompt = f"""
+    Actua como coach de oratoria y comunicacion persuasiva de Cuarto Espacio.
+    {context_line}
+    El usuario acaba de grabar su presentacion inicial como si arrancara una exposicion.
+    Responde en UN SOLO PARRAFO concreto, directo y sin listas ni viñetas (de entre 4 y 6 oraciones).
+    Di que impacto logra en el arranque de su presentacion y que punto puntual debe mejorar de inmediato para generar mayor conviccion.
+    """
 
-        while remote_file.state.name == "PROCESSING":
-            time.sleep(2)
-            remote_file = client.files.get(name=remote_file.name)
-
-        if remote_file.state.name != "ACTIVE":
-            raise Exception("El archivo no pudo ser procesado.")
-
-        context_line = (
-            f'Contexto indicado por el usuario: "{context_text}".'
-            if context_text
-            else "No se indico un contexto especifico; evalua el arranque de una exposicion general."
-        )
-
-        prompt = f"""
-        Actua como coach de oratoria y comunicacion persuasiva de Cuarto Espacio.
-        {context_line}
-        El usuario acaba de grabar su presentacion inicial como si arrancara una exposicion.
-        Responde en UN SOLO PARRAFO concreto, directo y sin listas ni viñetas (de entre 4 y 6 oraciones).
-        Di que impacto logra en el arranque de su presentacion y que punto puntual debe mejorar de inmediato para generar mayor conviccion.
-        """
-
-        response = client.models.generate_content(
-            model="gemini-3.8-flash",
-            contents=[remote_file, prompt]
-        )
-
-        st.markdown("---")
-        st.markdown("### Qué debes mejorar")
-        st.write(response.text.strip())
-
-    except Exception as e:
-        clean_error = "".join(c if ord(c) < 128 else " " for c in str(e))
-        st.error(f"Error al analizar: {clean_error}")
-
-    finally:
-        if remote_file:
-            try:
-                client.files.delete(name=remote_file.name)
-            except Exception:
-                pass
-        if temp_path and os.path.exists(temp_path):
-            try:
-                os.remove(temp_path)
-            except Exception:
-                pass
+    media_part = types.Part.from_bytes(data=raw_bytes, mime_type=mime_type)
+    response = client.models.generate_content(
+        model="gemini-3.8-flash",
+        contents=[media_part, prompt]
+    )
+    return response.text.strip()
 
 
 # Encabezado e instruccion
@@ -202,8 +168,19 @@ if record_mode == "Grabar Audio":
     recorded_audio = st.audio_input("Grabar audio", label_visibility="collapsed")
     if recorded_audio is not None and client is not None:
         if st.button("Analizar", key="btn_analizar_audio"):
-            with st.spinner("Analizando tu presentacion con Gemini..."):
-                run_oratory_feedback(recorded_audio.getbuffer(), "wav", final_context)
+            with st.spinner("Analizando..."):
+                try:
+                    feedback = run_fast_feedback(
+                        bytes(recorded_audio.getbuffer()),
+                        "audio/wav",
+                        final_context
+                    )
+                    st.markdown("---")
+                    st.markdown("### Qué debes mejorar")
+                    st.write(feedback)
+                except Exception as e:
+                    clean_error = "".join(c if ord(c) < 128 else " " for c in str(e))
+                    st.error(f"Error al analizar: {clean_error}")
 
 elif record_mode == "Grabar Video":
     video_payload = components.html("""
@@ -279,11 +256,15 @@ elif record_mode == "Grabar Video":
                 vid.muted = true;
                 vid.controls = false;
 
-                recorder = new MediaRecorder(stream);
+                const mimeChoice = MediaRecorder.isTypeSupported("video/webm;codecs=vp8,opus")
+                    ? "video/webm;codecs=vp8,opus"
+                    : (MediaRecorder.isTypeSupported("video/webm") ? "video/webm" : "");
+
+                recorder = mimeChoice ? new MediaRecorder(stream, { mimeType: mimeChoice }) : new MediaRecorder(stream);
                 recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
                 recorder.onstop = () => {
-                    const mimeType = recorder.mimeType || "video/webm";
-                    lastBlob = new Blob(chunks, { type: mimeType });
+                    const blobType = (recorder.mimeType || "video/webm").split(";")[0];
+                    lastBlob = new Blob(chunks, { type: blobType });
                     const url = URL.createObjectURL(lastBlob);
                     stream.getTracks().forEach(t => t.stop());
 
@@ -332,7 +313,7 @@ elif record_mode == "Grabar Video":
             const status = document.getElementById("vidStatus");
             const btnAnalyze = document.getElementById("btnAnalyze");
             btnAnalyze.disabled = true;
-            status.textContent = "Enviando video a analisis...";
+            status.textContent = "Analizando...";
             status.style.color = "#60a5fa";
 
             const reader = new FileReader();
@@ -340,6 +321,7 @@ elif record_mode == "Grabar Video":
                 const b64 = reader.result.split(",")[1];
                 notifyStreamlit({
                     ts: Date.now(),
+                    mimeType: lastBlob.type || "video/webm",
                     base64: b64
                 });
             };
@@ -351,59 +333,19 @@ elif record_mode == "Grabar Video":
     if isinstance(video_payload, dict) and video_payload.get("base64") and client is not None:
         last_ts = st.session_state.get("last_analyzed_video_ts")
         if video_payload.get("ts") != last_ts:
-            with st.spinner("Analizando tu video con Gemini..."):
+            with st.spinner("Analizando..."):
                 st.session_state["last_analyzed_video_ts"] = video_payload.get("ts")
-                st.session_state["last_video_feedback"] = None
-                remote_file = None
-                temp_path = None
                 try:
-                    temp_path = os.path.join("/tmp", f"grabacion_video_{int(time.time())}.webm")
-                    with open(temp_path, "wb") as f:
-                        f.write(base64.b64decode(video_payload["base64"]))
-
-                    remote_file = client.files.upload(file=temp_path)
-                    while remote_file.state.name == "PROCESSING":
-                        time.sleep(2)
-                        remote_file = client.files.get(name=remote_file.name)
-
-                    if remote_file.state.name != "ACTIVE":
-                        raise Exception("El archivo no pudo ser procesado.")
-
-                    context_line = (
-                        f'Contexto indicado por el usuario: "{final_context}".'
-                        if final_context
-                        else "No se indico un contexto especifico; evalua el arranque de una exposicion general."
+                    video_bytes = base64.b64decode(video_payload["base64"])
+                    mime_type = video_payload.get("mimeType") or "video/webm"
+                    st.session_state["last_video_feedback"] = run_fast_feedback(
+                        video_bytes,
+                        mime_type,
+                        final_context
                     )
-
-                    prompt = f"""
-                    Actua como coach de oratoria y comunicacion persuasiva de Cuarto Espacio.
-                    {context_line}
-                    El usuario acaba de grabar su presentacion inicial como si arrancara una exposicion.
-                    Responde en UN SOLO PARRAFO concreto, directo y sin listas ni viñetas (de entre 4 y 6 oraciones).
-                    Di que impacto logra en el arranque de su presentacion y que punto puntual debe mejorar de inmediato para generar mayor conviccion.
-                    """
-
-                    response = client.models.generate_content(
-                        model="gemini-3.8-flash",
-                        contents=[remote_file, prompt]
-                    )
-                    st.session_state["last_video_feedback"] = response.text.strip()
-
                 except Exception as e:
                     clean_error = "".join(c if ord(c) < 128 else " " for c in str(e))
                     st.error(f"Error al analizar: {clean_error}")
-
-                finally:
-                    if remote_file:
-                        try:
-                            client.files.delete(name=remote_file.name)
-                        except Exception:
-                            pass
-                    if temp_path and os.path.exists(temp_path):
-                        try:
-                            os.remove(temp_path)
-                        except Exception:
-                            pass
 
     if st.session_state.get("last_video_feedback"):
         st.markdown("---")
