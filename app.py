@@ -49,21 +49,12 @@ st.markdown("""
         justify-content: center !important;
     }
 
+    /* Contenedor limpio sin pisar el contraste interno del microfono o camara */
     div[data-testid="stAudioInput"], div[data-testid="stCameraInput"] {
         background-color: #111827 !important;
         border: 1px solid #1f2937 !important;
         border-radius: 1rem !important;
         padding: 0.9rem !important;
-    }
-
-    div[data-testid="stAudioInput"] section, div[data-testid="stCameraInput"] section {
-        background-color: #0b0f19 !important;
-        border: 1px dashed #374151 !important;
-        border-radius: 0.75rem !important;
-    }
-
-    div[data-testid="stAudioInput"] *, div[data-testid="stCameraInput"] * {
-        color: #f3f4f6 !important;
     }
 
     div.stButton > button {
