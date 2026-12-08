@@ -1,3 +1,8 @@
+En la captura se ve por qué sigue ocurriendo: poner `st.pills` dentro de `st.columns` agrega márgenes laterales y el contenedor interno de `stPills` en esta versión de Streamlit usa `stButtonGroup`, por lo que necesita `justify-content: center` directo en su contenedor interno para quedar en el centro exacto. Además, la barra interna de `st.audio_input` mantiene un fondo claro por defecto, así que podemos oscurecerla con un filtro limpio sin tapar el micrófono ni el `00:00`.
+
+Aquí tienes el **`app.py`** corregido:
+
+```python
 # -*- coding: utf-8 -*-
 import os
 import time
@@ -181,3 +186,5 @@ if media_to_process is not None and client is not None:
                         os.remove(temp_path)
                     except Exception:
                         pass
+
+```
