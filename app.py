@@ -47,7 +47,6 @@ st.markdown("""
         font-weight: 500 !important;
     }
 
-    /* Centrado horizontal real de las opciones Grabar Audio y Grabar Video */
     .stButtonGroup,
     [data-testid="stButtonGroup"],
     [data-testid="stPills"] {
@@ -64,7 +63,6 @@ st.markdown("""
         justify-content: center !important;
     }
 
-    /* Cuadro de texto de una linea con alto contraste */
     div[data-testid="stTextInput"] > div > div {
         background-color: #111827 !important;
         border: 1px solid #374151 !important;
@@ -82,8 +80,7 @@ st.markdown("""
         opacity: 1 !important;
     }
 
-    [data-testid="stAudioInput"],
-    [data-testid="stFileUploader"] {
+    [data-testid="stAudioInput"] {
         background-color: #111827 !important;
         border: 1px solid #1f2937 !important;
         border-radius: 1rem !important;
@@ -115,6 +112,64 @@ except Exception:
     client = None
     st.error("Error: Configura tu GEMINI_API_KEY en los Secrets de Streamlit Cloud.")
 
+
+def run_oratory_feedback(file_bytes, ext: str, context_text: str):
+    remote_file = None
+    temp_path = None
+    try:
+        temp_path = os.path.join("/tmp", f"grabacion_oratoria_{int(time.time())}.{ext}")
+        with open(temp_path, "wb") as f:
+            f.write(file_bytes)
+
+        remote_file = client.files.upload(file=temp_path)
+
+        while remote_file.state.name == "PROCESSING":
+            time.sleep(2)
+            remote_file = client.files.get(name=remote_file.name)
+
+        if remote_file.state.name != "ACTIVE":
+            raise Exception("El archivo no pudo ser procesado.")
+
+        context_line = (
+            f'Contexto indicado por el usuario: "{context_text}".'
+            if context_text
+            else "No se indico un contexto especifico; evalua el arranque de una exposicion general."
+        )
+
+        prompt = f"""
+        Actua como coach de oratoria y comunicacion persuasiva de Cuarto Espacio.
+        {context_line}
+        El usuario acaba de grabar su presentacion inicial como si arrancara una exposicion.
+        Responde en UN SOLO PARRAFO concreto, directo y sin listas ni viñetas (de entre 4 y 6 oraciones).
+        Di que impacto logra en el arranque de su presentacion y que punto puntual debe mejorar de inmediato para generar mayor conviccion.
+        """
+
+        response = client.models.generate_content(
+            model="gemini-3.8-flash",
+            contents=[remote_file, prompt]
+        )
+
+        st.markdown("---")
+        st.markdown("### Qué debes mejorar")
+        st.write(response.text.strip())
+
+    except Exception as e:
+        clean_error = "".join(c if ord(c) < 128 else " " for c in str(e))
+        st.error(f"Error al analizar: {clean_error}")
+
+    finally:
+        if remote_file:
+            try:
+                client.files.delete(name=remote_file.name)
+            except Exception:
+                pass
+        if temp_path and os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except Exception:
+                pass
+
+
 # Encabezado e instruccion
 st.markdown("""
 <div style="text-align: center; max-width: 42rem; margin: 0 auto 1.2rem auto;">
@@ -128,7 +183,7 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
-# Cuadro de una linea para el contexto con ejemplos en el enunciado (sin la palabra opcional)
+# Cuadro de una linea para el contexto con ejemplos en el enunciado
 context_input = st.text_input(
     "Contexto — Ej.: abriendo una charla ante directivos o presentando un pitch a clientes",
     placeholder="Escribe aquí en una línea el contexto de tu intervención..."
@@ -143,19 +198,15 @@ record_mode = st.pills(
     label_visibility="collapsed"
 )
 
-has_media_ready = False
-temp_media_bytes = None
-default_ext = "webm"
-
 if record_mode == "Grabar Audio":
     recorded_audio = st.audio_input("Grabar audio", label_visibility="collapsed")
-    if recorded_audio is not None:
-        has_media_ready = True
-        temp_media_bytes = recorded_audio.getbuffer()
-        default_ext = "wav"
+    if recorded_audio is not None and client is not None:
+        if st.button("Analizar", key="btn_analizar_audio"):
+            with st.spinner("Analizando tu presentacion con Gemini..."):
+                run_oratory_feedback(recorded_audio.getbuffer(), "wav", final_context)
 
 elif record_mode == "Grabar Video":
-    components.html("""
+    video_payload = components.html("""
     <div style="
         background: #111827;
         border: 1px solid #1f2937;
@@ -168,16 +219,16 @@ elif record_mode == "Grabar Video":
         <div style="display: flex; gap: 10px; justify-content: center; margin-bottom: 0.75rem; flex-wrap: wrap;">
             <button id="btnStart" onclick="startVid()" style="
                 background: #dc2626; color: #fff; border: none; border-radius: 0.6rem;
-                padding: 0.5rem 1.1rem; font-weight: 600; cursor: pointer;
+                padding: 0.5rem 1.05rem; font-weight: 600; cursor: pointer;
             ">Grabar video</button>
             <button id="btnStop" onclick="stopVid()" disabled style="
                 background: #374151; color: #9ca3af; border: none; border-radius: 0.6rem;
-                padding: 0.5rem 1.1rem; font-weight: 600; cursor: not-allowed;
+                padding: 0.5rem 1.05rem; font-weight: 600; cursor: not-allowed;
             ">Detener</button>
-            <a id="btnDownload" download="presentacion_video.webm" style="
-                display: none; background: #1d4ed8; color: #fff; text-decoration: none;
-                border-radius: 0.6rem; padding: 0.5rem 1.1rem; font-weight: 600; font-size: 0.88rem;
-            ">Guardar video</a>
+            <button id="btnAnalyze" onclick="sendForAnalysis()" disabled style="
+                background: #1e3a8a; color: #93c5fd; border: none; border-radius: 0.6rem;
+                padding: 0.5rem 1.05rem; font-weight: 600; cursor: not-allowed;
+            ">Analizar</button>
         </div>
         <div id="vidStatus" style="font-size: 0.82rem; color: #d1d5db; margin-bottom: 0.6rem;">
             Pulsa Grabar video para iniciar la camara y el microfono.
@@ -190,16 +241,37 @@ elif record_mode == "Grabar Video":
         let recorder = null;
         let chunks = [];
         let stream = null;
+        let lastBlob = null;
+
+        function notifyStreamlit(val) {
+            window.parent.postMessage({
+                isStreamlitMessage: true,
+                type: "streamlit:setComponentValue",
+                value: val
+            }, "*");
+        }
+
+        window.addEventListener("load", () => {
+            window.parent.postMessage({
+                isStreamlitMessage: true,
+                type: "streamlit:componentReady",
+                apiVersion: 1
+            }, "*");
+        });
 
         async function startVid() {
             const btnStart = document.getElementById("btnStart");
             const btnStop = document.getElementById("btnStop");
-            const btnDl = document.getElementById("btnDownload");
+            const btnAnalyze = document.getElementById("btnAnalyze");
             const status = document.getElementById("vidStatus");
             const vid = document.getElementById("vidPreview");
 
             chunks = [];
-            btnDl.style.display = "none";
+            lastBlob = null;
+            btnAnalyze.disabled = true;
+            btnAnalyze.style.background = "#1e3a8a";
+            btnAnalyze.style.color = "#93c5fd";
+            btnAnalyze.style.cursor = "not-allowed";
 
             try {
                 stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: true });
@@ -210,8 +282,9 @@ elif record_mode == "Grabar Video":
                 recorder = new MediaRecorder(stream);
                 recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
                 recorder.onstop = () => {
-                    const blob = new Blob(chunks, { type: recorder.mimeType || "video/webm" });
-                    const url = URL.createObjectURL(blob);
+                    const mimeType = recorder.mimeType || "video/webm";
+                    lastBlob = new Blob(chunks, { type: mimeType });
+                    const url = URL.createObjectURL(lastBlob);
                     stream.getTracks().forEach(t => t.stop());
 
                     vid.srcObject = null;
@@ -219,9 +292,11 @@ elif record_mode == "Grabar Video":
                     vid.controls = true;
                     vid.src = url;
 
-                    btnDl.href = url;
-                    btnDl.style.display = "inline-block";
-                    status.textContent = "Video detenido. Puedes analizarlo abajo o guardarlo.";
+                    btnAnalyze.disabled = false;
+                    btnAnalyze.style.background = "#1d4ed8";
+                    btnAnalyze.style.color = "#ffffff";
+                    btnAnalyze.style.cursor = "pointer";
+                    status.textContent = "Video detenido. Pulsa Analizar para ver que mejorar.";
                     status.style.color = "#60a5fa";
                 };
 
@@ -229,8 +304,8 @@ elif record_mode == "Grabar Video":
                 btnStart.disabled = true;
                 btnStart.style.opacity = "0.5";
                 btnStop.disabled = false;
-                btnStop.style.background = "#1d4ed8";
-                btnStop.style.color = "#fff";
+                btnStop.style.background = "#dc2626";
+                btnStop.style.color = "#ffffff";
                 btnStop.style.cursor = "pointer";
                 status.textContent = "Grabando video...";
                 status.style.color = "#f87171";
@@ -251,37 +326,42 @@ elif record_mode == "Grabar Video":
             btnStop.style.color = "#9ca3af";
             btnStop.style.cursor = "not-allowed";
         }
+
+        function sendForAnalysis() {
+            if (!lastBlob) return;
+            const status = document.getElementById("vidStatus");
+            const btnAnalyze = document.getElementById("btnAnalyze");
+            btnAnalyze.disabled = true;
+            status.textContent = "Enviando video a analisis...";
+            status.style.color = "#60a5fa";
+
+            const reader = new FileReader();
+            reader.onloadend = () => {
+                const b64 = reader.result.split(",")[1];
+                notifyStreamlit({
+                    ts: Date.now(),
+                    base64: b64
+                });
+            };
+            reader.readAsDataURL(lastBlob);
+        }
     </script>
     """, height=320)
 
-    uploaded_video = st.file_uploader(
-        "Selecciona tu video grabado",
-        type=["webm", "mp4", "mov"],
-        label_visibility="collapsed"
-    )
-    if uploaded_video is not None:
-        has_media_ready = True
-        temp_media_bytes = uploaded_video.getbuffer()
-        default_ext = "webm"
-    else:
-        # Permite mostrar el boton de analizar tambien tras detener el video en el navegador
-        has_media_ready = True
-
-if has_media_ready and client is not None:
-    if st.button("Analizar y ver que mejorar", key="btn_analizar"):
-        if temp_media_bytes is None:
-            st.warning("Primero selecciona o carga el archivo de video grabado para enviarlo al análisis.")
-        else:
-            with st.spinner("Analizando tu presentacion con Gemini..."):
+    if isinstance(video_payload, dict) and video_payload.get("base64") and client is not None:
+        last_ts = st.session_state.get("last_analyzed_video_ts")
+        if video_payload.get("ts") != last_ts:
+            with st.spinner("Analizando tu video con Gemini..."):
+                st.session_state["last_analyzed_video_ts"] = video_payload.get("ts")
+                st.session_state["last_video_feedback"] = None
                 remote_file = None
                 temp_path = None
                 try:
-                    temp_path = os.path.join("/tmp", f"grabacion_oratoria.{default_ext}")
+                    temp_path = os.path.join("/tmp", f"grabacion_video_{int(time.time())}.webm")
                     with open(temp_path, "wb") as f:
-                        f.write(temp_media_bytes)
+                        f.write(base64.b64decode(video_payload["base64"]))
 
                     remote_file = client.files.upload(file=temp_path)
-
                     while remote_file.state.name == "PROCESSING":
                         time.sleep(2)
                         remote_file = client.files.get(name=remote_file.name)
@@ -289,7 +369,11 @@ if has_media_ready and client is not None:
                     if remote_file.state.name != "ACTIVE":
                         raise Exception("El archivo no pudo ser procesado.")
 
-                    context_line = f'Contexto indicado por el usuario: "{final_context}".' if final_context else "No se indico un contexto especifico; evalua el arranque de una exposicion general."
+                    context_line = (
+                        f'Contexto indicado por el usuario: "{final_context}".'
+                        if final_context
+                        else "No se indico un contexto especifico; evalua el arranque de una exposicion general."
+                    )
 
                     prompt = f"""
                     Actua como coach de oratoria y comunicacion persuasiva de Cuarto Espacio.
@@ -303,10 +387,7 @@ if has_media_ready and client is not None:
                         model="gemini-3.8-flash",
                         contents=[remote_file, prompt]
                     )
-
-                    st.markdown("---")
-                    st.markdown("### Qué debes mejorar")
-                    st.write(response.text.strip())
+                    st.session_state["last_video_feedback"] = response.text.strip()
 
                 except Exception as e:
                     clean_error = "".join(c if ord(c) < 128 else " " for c in str(e))
@@ -323,3 +404,8 @@ if has_media_ready and client is not None:
                             os.remove(temp_path)
                         except Exception:
                             pass
+
+    if st.session_state.get("last_video_feedback"):
+        st.markdown("---")
+        st.markdown("### Qué debes mejorar")
+        st.write(st.session_state["last_video_feedback"])
