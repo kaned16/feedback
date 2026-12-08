@@ -2,124 +2,90 @@
 import os
 import time
 import streamlit as st
+import streamlit.components.v1 as components
 from google import genai
-from google.genai import types
 
 # Configuracion de la pagina, titulo y favicon oficial de Cuarto Espacio
 st.set_page_config(
     page_title="Cuarto Espacio | Simulador de Oratoria",
     page_icon="https://cuartoespacio.co/wp-content/uploads/2021/04/cropped-favicon-1-32x32.png",
-    layout="wide"
+    layout="centered"
 )
 
-# Estilos CSS optimizados para dispositivos moviles y escritorio (Apple/Notion Aesthetic)
+# Estilos CSS minimalistas en modo oscuro
 st.markdown("""
 <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
-    
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
+
     .stApp {
         background-color: #030712;
         color: #f3f4f6;
         font-family: 'Inter', sans-serif;
     }
-    
+
     .block-container {
-        padding-top: 1.2rem !important;
-        padding-left: 0.6rem !important;
-        padding-right: 0.6rem !important;
-        max-width: 48rem !important;
+        padding-top: 1.5rem !important;
+        padding-left: 1rem !important;
+        padding-right: 1rem !important;
+        max-width: 44rem !important;
     }
-    
+
     #MainMenu {visibility: hidden;}
     footer {visibility: hidden;}
     header {visibility: hidden;}
-    
+
     h1, h2, h3 {
         color: #f9fafb !important;
         font-family: 'Inter', sans-serif;
         font-weight: 700;
     }
 
-    /* FORZAR FILA HORIZONTAL PERFECTAMENTE CENTRADA Y SIN DESBORDE EN MOVIL */
-    div[data-testid="stHorizontalBlock"] {
+    /* Centrar pills de modo de grabacion */
+    div[data-testid="stPills"] {
         display: flex !important;
-        flex-direction: row !important;
-        flex-wrap: nowrap !important;
         justify-content: center !important;
-        align-items: center !important;
-        gap: 4px !important;
         width: 100% !important;
-        margin: 0 auto !important;
-    }
-    
-    div[data-testid="stHorizontalBlock"] > div[data-testid="column"] {
-        flex: 1 !important;
-        min-width: 0 !important;
-        width: auto !important;
     }
 
-    /* ESTILO DE LOS BOTONES DE OPCION COMPACTOS */
-    div.stButton > button {
-        background-color: #111827 !important;
-        color: #9ca3af !important;
-        border: 1px solid #1f2937 !important;
-        border-radius: 0.6rem !important;
-        font-weight: 600 !important;
-        padding: 0.4rem 0.05rem !important;
-        font-size: 0.7rem !important;
-        box-shadow: none !important;
-        transition: all 0.2s ease !important;
-        width: 100% !important;
-        white-space: nowrap !important;
-    }
-    
-    div.stButton > button:hover {
-        background-color: #1f2937 !important;
-        color: #ffffff !important;
-        border-color: #374151 !important;
+    div[data-testid="stPills"] > div {
+        justify-content: center !important;
     }
 
-    /* ESTILO OSCURO PARA CARGA DE ARCHIVOS Y CAMARA */
-    div[data-testid="stFileUploader"], div[data-testid="stCameraInput"] {
+    /* Estilo oscuro para audio_input y camera_input */
+    div[data-testid="stAudioInput"], div[data-testid="stCameraInput"] {
         background-color: #111827 !important;
         border: 1px solid #1f2937 !important;
         border-radius: 1rem !important;
-        padding: 0.8rem !important;
+        padding: 0.9rem !important;
     }
 
-    div[data-testid="stFileUploader"] section, div[data-testid="stCameraInput"] section {
+    div[data-testid="stAudioInput"] section, div[data-testid="stCameraInput"] section {
         background-color: #0b0f19 !important;
-        border: 2px dashed #374151 !important;
+        border: 1px dashed #374151 !important;
         border-radius: 0.75rem !important;
     }
-    
-    div[data-testid="stFileUploader"] *, div[data-testid="stCameraInput"] * {
+
+    div[data-testid="stAudioInput"] *, div[data-testid="stCameraInput"] * {
         color: #f3f4f6 !important;
     }
-    
-    div[data-testid="stFileUploader"] button, div[data-testid="stCameraInput"] button {
-        background-color: #7c3aed !important;
+
+    div.stButton > button {
+        background-color: #1d4ed8 !important;
         color: #ffffff !important;
         border: none !important;
-        border-radius: 0.5rem !important;
+        border-radius: 0.65rem !important;
         font-weight: 600 !important;
+        padding: 0.55rem 1.2rem !important;
+        width: 100% !important;
     }
 
-    div[data-testid="stVideo"] {
-        max-width: 260px;
-        border-radius: 0.75rem;
-        overflow: hidden;
-        border: 1px solid #1f2937;
-        margin: 0 auto;
-    }
-    div[data-testid="stVideo"] video {
-        max-height: 150px;
-        object-fit: cover;
+    div.stButton > button:hover {
+        background-color: #1e40af !important;
     }
 </style>
 """, unsafe_allow_html=True)
 
-# CARGA SEGURA DE LA API KEY DESDE LOS SECRETS DE STREAMLIT
+# Carga segura de la API Key desde Streamlit Secrets
 try:
     API_KEY = st.secrets["GEMINI_API_KEY"]
     client = genai.Client(api_key=API_KEY)
@@ -127,152 +93,168 @@ except Exception:
     client = None
     st.error("Error: Configura tu GEMINI_API_KEY en los Secrets de Streamlit Cloud.")
 
-# Título y Subtítulo
+# Encabezado e instruccion principal
 st.markdown("""
-<div style="text-align: center; max-width: 44rem; margin: 0 auto 1rem auto;">
-    <h2 style="font-size: 1.5rem; font-weight: 800; letter-spacing: -0.025em; margin-bottom: 0.3rem;">Evalua tu oratoria con precision de experto</h2>
-    <p style="color: #9ca3af; font-size: 0.82rem; line-height: 1.4;">Sube un archivo, grabate directamente o ingresa un enlace de YouTube para recibir un analisis multimodal profundo.</p>
+<div style="text-align: center; max-width: 42rem; margin: 0 auto 1.2rem auto;">
+    <h2 style="font-size: 1.65rem; font-weight: 800; letter-spacing: -0.025em; margin-bottom: 0.5rem;">
+        Evalua tu oratoria con precision de experto
+    </h2>
+    <p style="color: #d1d5db; font-size: 0.92rem; line-height: 1.5; margin: 0;">
+        Haz click en grabar y preséntate como si iniciaras una exposición,<br>
+        Te diremos que impacto logras y como mejorarlo
+    </p>
 </div>
 """, unsafe_allow_html=True)
 
-if "input_mode" not in st.session_state:
-    st.session_state["input_mode"] = "upload"
-
-# 3 BOTONES EN UNA SOLA FILA HORIZONTAL Y CENTRADOS
-col1, col2, col3 = st.columns(3)
-
-with col1:
-    if st.button("Subir Archivo", key="b_up"):
-        st.session_state["input_mode"] = "upload"
-        st.rerun()
-
-with col2:
-    if st.button("Grabar Video", key="b_rec"):
-        st.session_state["input_mode"] = "record"
-        st.rerun()
-
-with col3:
-    if st.button("YouTube", key="b_yt"):
-        st.session_state["input_mode"] = "youtube"
-        st.rerun()
-
-st.markdown("<div style='margin-bottom: 0.8rem;'></div>", unsafe_allow_html=True)
-
-video_to_process = None
-
-if st.session_state["input_mode"] == "upload":
-    st.markdown("""
-    <div style="background-color: #111827; border: 1px solid #1f2937; border-radius: 0.8rem; padding: 0.8rem; text-align: center; margin-bottom: 0.5rem;">
-        <p style="color: #f3f4f6; font-weight: 600; font-size: 0.82rem; margin-bottom: 0.1rem;">Sube tu archivo de video</p>
-        <p style="color: #9ca3af; font-size: 0.7rem;">Formatos compatibles: MP4, MOV, WEBM (Max. 200MB)</p>
+# Cronometro visual de maximo 60 segundos
+components.html("""
+<div style="
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: #111827;
+    border: 1px solid #1f2937;
+    border-radius: 0.85rem;
+    padding: 0.75rem 1rem;
+    margin: 0 auto 0.5rem auto;
+    max-width: 340px;
+    font-family: 'Inter', sans-serif;
+    color: #f9fafb;
+">
+    <div style="font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: #9ca3af; margin-bottom: 0.25rem;">
+        Tiempo maximo: 60 segundos
     </div>
-    """, unsafe_allow_html=True)
-    
-    uploaded_file = st.file_uploader("", type=["mp4", "mov", "webm"], label_visibility="collapsed")
-    if uploaded_file is not None:
-        video_to_process = uploaded_file
+    <div id="timer-display" style="font-size: 1.75rem; font-weight: 800; font-variant-numeric: tabular-nums; color: #60a5fa; margin-bottom: 0.5rem;">
+        00:60
+    </div>
+    <div style="display: flex; gap: 8px;">
+        <button onclick="startTimer()" style="
+            background: #1d4ed8; color: #fff; border: none; border-radius: 0.5rem;
+            padding: 0.35rem 0.75rem; font-size: 0.78rem; font-weight: 600; cursor: pointer;
+        ">Iniciar cronometro</button>
+        <button onclick="resetTimer()" style="
+            background: #1f2937; color: #e5e7eb; border: 1px solid #374151; border-radius: 0.5rem;
+            padding: 0.35rem 0.75rem; font-size: 0.78rem; font-weight: 600; cursor: pointer;
+        ">Reiniciar</button>
+    </div>
+</div>
+<script>
+    let remaining = 60;
+    let intervalId = null;
 
-elif st.session_state["input_mode"] == "record":
-    st.markdown("<p style='text-align: center; color: #9ca3af; font-size: 0.8rem;'>Usa tu camara para grabar tu discurso directamente cuando estes listo.</p>", unsafe_allow_html=True)
-    recorded_file = st.camera_input("Grabar discurso", label_visibility="collapsed")
-    if recorded_file is not None:
-        video_to_process = recorded_file
+    function renderTime() {
+        const el = document.getElementById("timer-display");
+        const sec = String(remaining).padStart(2, "0");
+        el.textContent = "00:" + sec;
+        if (remaining <= 10) {
+            el.style.color = "#f87171";
+        } else if (remaining <= 20) {
+            el.style.color = "#fbbf24";
+        } else {
+            el.style.color = "#60a5fa";
+        }
+    }
 
-elif st.session_state["input_mode"] == "youtube":
-    st.markdown("<p style='text-align: center; color: #9ca3af; font-size: 0.8rem;'>Pega el enlace de un discurso o presentacion de YouTube:</p>", unsafe_allow_html=True)
-    youtube_url = st.text_input("Enlace de YouTube", placeholder="https://www.youtube.com/watch?v=...")
-    if youtube_url:
-        st.info("Nota: Para un analisis multimodal optimo, te recomendamos usar la opcion de subir archivo o grabacion directa.")
+    function startTimer() {
+        if (intervalId) return;
+        if (remaining <= 0) remaining = 60;
+        intervalId = setInterval(() => {
+            if (remaining > 0) {
+                remaining--;
+                renderTime();
+            } else {
+                clearInterval(intervalId);
+                intervalId = null;
+            }
+        }, 1000);
+    }
 
-if video_to_process is not None:
-    st.markdown("<div style='margin-top: 1rem;'></div>", unsafe_allow_html=True)
-    col_vid, col_btn = st.columns([1, 2])
-    
-    with col_vid:
-        st.video(video_to_process)
-        
-    with col_btn:
-        st.markdown("<div style='height: 20px;'></div>", unsafe_allow_html=True)
-        if st.button("Iniciar Analisis con IA", key="btn_analizar"):
-            with st.spinner("Subiendo video y analizando a profundidad con Gemini..."):
-                remote_file = None
-                try:
-                    raw_name = getattr(video_to_process, "name", "video_grabado.mp4")
-                    safe_filename = "".join(c for c in raw_name if ord(c) < 128 and c not in '/\\?%*:|"<>')
-                    if not safe_filename:
-                        safe_filename = "video_grabado.mp4"
-                        
-                    temp_path = os.path.join("/tmp", safe_filename)
-                    with open(temp_path, "wb") as f:
-                        f.write(video_to_process.getbuffer())
+    function resetTimer() {
+        clearInterval(intervalId);
+        intervalId = null;
+        remaining = 60;
+        renderTime();
+    }
+</script>
+""", height=135)
 
-                    remote_file = client.files.upload(file=temp_path)
-                    
-                    while remote_file.state.name == "PROCESSING":
-                        time.sleep(2)
-                        remote_file = client.files.get(name=remote_file.name)
-                        
-                    if remote_file.state.name != "ACTIVE":
-                        raise Exception("El archivo no pudo ser procesado.")
+# Selector exclusivo entre grabar audio o grabar/capturar con camara
+record_mode = st.pills(
+    "Modo de grabacion",
+    options=["Grabar Audio", "Grabar Video"],
+    default="Grabar Audio",
+    label_visibility="collapsed"
+)
 
-                    prompt = """
-                    Actua como un estricto, riguroso y experto coach de oratoria ejecutiva de Cuarto Espacio. 
-                    Realiza un analisis multimodal exhaustivo y profesional de este video. Tu evaluacion debe estar estructurada exactamente con los siguientes apartados:
+media_to_process = None
+default_filename = "grabacion_oratoria.wav"
 
-                    1. Nivel de Conviccion Global y Calificacion General:
-                       - Da una valoracion directa sobre que tan convincente y persuasivo es el orador en general.
-                       - Nivel de impacto percibido (escala de 1 a 10).
+if record_mode == "Grabar Audio":
+    recorded_audio = st.audio_input("Grabar tu presentacion (maximo 60 segundos)", label_visibility="collapsed")
+    if recorded_audio is not None:
+        media_to_process = recorded_audio
+        default_filename = "presentacion_audio.wav"
 
-                    2. Lenguaje Corporal, Gestos y Postura:
-                       - Evaluacion de la apertura de hombros, postura corporal y firmeza ejecutiva.
-                       - Analisis de la expresividad facial y los gestos de las manos (aportan dinamismo o son distractores).
+elif record_mode == "Grabar Video":
+    recorded_camera = st.camera_input("Grabar tu presentacion con camara (maximo 60 segundos)", label_visibility="collapsed")
+    if recorded_camera is not None:
+        media_to_process = recorded_camera
+        default_filename = "presentacion_camara.jpg"
 
-                    3. Voz, Entonacion y Contrastes Vocales:
-                       - Modulacion, ritmo, volumen y proyeccion vocal.
-                       - Uso de contrastes vocales (velocidad, enfasis, silencios y pausas estrategicas).
+if media_to_process is not None and client is not None:
+    st.markdown("<div style='margin-top: 0.8rem;'></div>", unsafe_allow_html=True)
+    if st.button("Analizar mi presentacion", key="btn_analizar"):
+        with st.spinner("Analizando tu intervencion con Gemini..."):
+            remote_file = None
+            temp_path = None
+            try:
+                raw_name = getattr(media_to_process, "name", default_filename)
+                safe_filename = "".join(c for c in raw_name if ord(c) < 128 and c not in '/\\?%*:|"<>')
+                if not safe_filename:
+                    safe_filename = default_filename
 
-                    4. Estructura del Pitch, Discurso y Nivel de Persuasiuon:
-                       - Como arranca el gancho inicial? Atrapa la atencion?
-                       - Estructura logica del mensaje y fuerza del llamado a la accion (CTA) o cierre.
+                temp_path = os.path.join("/tmp", safe_filename)
+                with open(temp_path, "wb") as f:
+                    f.write(media_to_process.getbuffer())
 
-                    5. Conexion Emocional:
-                       - Nivel de empatia, autenticidad y resonancia con la audiencia.
-                    """
-                    
-                    response = client.models.generate_content(
-                        model='gemini-3.8-flash',
-                        contents=[remote_file, prompt]
-                    )
-                    
-                    st.markdown("### Reporte Completo del Coach de Oratoria")
-                    st.markdown(response.text)
-                    
-                except Exception as e:
-                    error_str = str(e)
-                    clean_error = "".join(c if ord(c) < 128 else ' ' for c in error_str)
-                    st.error(f"Error de procesamiento: {clean_error}")
-                    
-                finally:
-                    if remote_file:
-                        try:
-                            client.files.delete(name=remote_file.name)
-                        except:
-                            pass
+                remote_file = client.files.upload(file=temp_path)
 
-else:
-    # 5 ITEMS PRINCIPALES
-    st.markdown("<div style='margin-top: 1.5rem;'></div>", unsafe_allow_html=True)
-    st.markdown("<h3 style='text-align: center; font-size: 0.95rem; color: #9ca3af; margin-bottom: 0.8rem;'>Que evaluara nuestra IA en tu intervencion?</h3>", unsafe_allow_html=True)
-    
-    col_i1, col_i2, col_i3, col_i4, col_i5 = st.columns(5)
-    
-    with col_i1:
-        st.markdown("<div style='background-color: #111827; border: 1px solid #1f2937; padding: 0.4rem; border-radius: 0.5rem; text-align: center; height: 90px;'><div style='font-weight: 600; font-size: 0.65rem; color: #f9fafb;'>1. Conviccion</div><div style='font-size: 0.55rem; color: #9ca3af; margin-top: 0.2rem;'>Impacto</div></div>", unsafe_allow_html=True)
-    with col_i2:
-        st.markdown("<div style='background-color: #111827; border: 1px solid #1f2937; padding: 0.4rem; border-radius: 0.5rem; text-align: center; height: 90px;'><div style='font-weight: 600; font-size: 0.65rem; color: #f9fafb;'>2. Corporal</div><div style='font-size: 0.55rem; color: #9ca3af; margin-top: 0.2rem;'>Postura</div></div>", unsafe_allow_html=True)
-    with col_i3:
-        st.markdown("<div style='background-color: #111827; border: 1px solid #1f2937; padding: 0.4rem; border-radius: 0.5rem; text-align: center; height: 90px;'><div style='font-weight: 600; font-size: 0.65rem; color: #f9fafb;'>3. Voz</div><div style='font-size: 0.55rem; color: #9ca3af; margin-top: 0.2rem;'>Modulacion</div></div>", unsafe_allow_html=True)
-    with col_i4:
-        st.markdown("<div style='background-color: #111827; border: 1px solid #1f2937; padding: 0.4rem; border-radius: 0.5rem; text-align: center; height: 90px;'><div style='font-weight: 600; font-size: 0.65rem; color: #f9fafb;'>4. Pitch</div><div style='font-size: 0.55rem; color: #9ca3af; margin-top: 0.2rem;'>Persuasion</div></div>", unsafe_allow_html=True)
-    with col_i5:
-        st.markdown("<div style='background-color: #111827; border: 1px solid #1f2937; padding: 0.4rem; border-radius: 0.5rem; text-align: center; height: 90px;'><div style='font-weight: 600; font-size: 0.65rem; color: #f9fafb;'>5. Emocion</div><div style='font-size: 0.55rem; color: #9ca3af; margin-top: 0.2rem;'>Empatia</div></div>", unsafe_allow_html=True)
+                while remote_file.state.name == "PROCESSING":
+                    time.sleep(2)
+                    remote_file = client.files.get(name=remote_file.name)
+
+                if remote_file.state.name != "ACTIVE":
+                    raise Exception("El archivo no pudo ser procesado.")
+
+                prompt = """
+                Actua como coach de oratoria y comunicacion persuasiva de Cuarto Espacio.
+                Evalua esta presentacion inicial (de maximo 60 segundos) como si el orador estuviera arrancando una exposicion.
+                Explica de forma clara, directa y accionable:
+                1. Que impacto logra en los primeros segundos y en el conjunto de la intervencion.
+                2. Como puede mejorarlo de inmediato (en voz, ritmo, pausas, claridad del gancho, seguridad o presencia).
+                """
+
+                response = client.models.generate_content(
+                    model="gemini-3.8-flash",
+                    contents=[remote_file, prompt]
+                )
+
+                st.markdown("### Diagnostico y como mejorarlo")
+                st.markdown(response.text)
+
+            except Exception as e:
+                clean_error = "".join(c if ord(c) < 128 else " " for c in str(e))
+                st.error(f"Error de procesamiento: {clean_error}")
+
+            finally:
+                if remote_file:
+                    try:
+                        client.files.delete(name=remote_file.name)
+                    except Exception:
+                        pass
+                if temp_path and os.path.exists(temp_path):
+                    try:
+                        os.remove(temp_path)
+                    except Exception:
+                        pass
