@@ -39,29 +39,36 @@ st.markdown("""
         font-weight: 700;
     }
 
-    /* Centrado horizontal real para las opciones de grabacion */
-    div[data-testid="stPills"] {
+    /* Centrado horizontal exacto de Grabar Audio y Grabar Video */
+    div[data-testid="stPills"],
+    div[data-testid="stButtonGroup"] {
         display: flex !important;
         justify-content: center !important;
         align-items: center !important;
         width: 100% !important;
-        margin: 0 auto 0.75rem auto !important;
     }
 
-    div[data-testid="stPills"] > div {
+    div[data-testid="stPills"] > div,
+    div[data-testid="stButtonGroup"] > div {
         display: flex !important;
         justify-content: center !important;
         align-items: center !important;
-        flex-wrap: wrap !important;
-        gap: 8px !important;
         margin: 0 auto !important;
     }
 
-    div[data-testid="stAudioInput"], div[data-testid="stCameraInput"] {
+    /* Marco oscuro para audio y camara */
+    div[data-testid="stAudioInput"],
+    div[data-testid="stCameraInput"] {
         background-color: #111827 !important;
         border: 1px solid #1f2937 !important;
         border-radius: 1rem !important;
         padding: 0.9rem !important;
+    }
+
+    /* Oscurecer barra interna de audio manteniendo visibilidad del microfono */
+    div[data-testid="stAudioInput"] section {
+        filter: invert(0.92) hue-rotate(180deg);
+        border-radius: 0.65rem;
     }
 
     div.stButton > button {
@@ -103,14 +110,12 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # Botones centrados para grabar audio o video
-_, col_pills, _ = st.columns([0.1, 0.8, 0.1])
-with col_pills:
-    record_mode = st.pills(
-        "Modo de grabacion",
-        options=["Grabar Audio", "Grabar Video"],
-        default="Grabar Audio",
-        label_visibility="collapsed"
-    )
+record_mode = st.pills(
+    "Modo de grabacion",
+    options=["Grabar Audio", "Grabar Video"],
+    default="Grabar Audio",
+    label_visibility="collapsed"
+)
 
 media_to_process = None
 default_ext = "wav"
