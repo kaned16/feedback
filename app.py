@@ -12,7 +12,7 @@ st.set_page_config(
     layout="centered"
 )
 
-# Estilos CSS minimalistas en modo oscuro
+# Estilos CSS minimalistas en modo oscuro con alto contraste en textos y campos
 st.markdown("""
 <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
@@ -40,6 +40,13 @@ st.markdown("""
         font-weight: 700;
     }
 
+    label, [data-testid="stWidgetLabel"] p {
+        color: #e5e7eb !important;
+        font-size: 0.88rem !important;
+        font-weight: 500 !important;
+    }
+
+    /* Centrado horizontal real de las opciones Grabar Audio y Grabar Video */
     .stButtonGroup,
     [data-testid="stButtonGroup"],
     [data-testid="stPills"] {
@@ -56,28 +63,30 @@ st.markdown("""
         justify-content: center !important;
     }
 
+    /* Cuadro de texto de una linea con alto contraste */
+    div[data-testid="stTextInput"] > div > div {
+        background-color: #111827 !important;
+        border: 1px solid #374151 !important;
+        border-radius: 0.65rem !important;
+    }
+
+    div[data-testid="stTextInput"] input {
+        background-color: #111827 !important;
+        color: #f9fafb !important;
+        caret-color: #60a5fa !important;
+    }
+
+    div[data-testid="stTextInput"] input::placeholder {
+        color: #9ca3af !important;
+        opacity: 1 !important;
+    }
+
     [data-testid="stAudioInput"],
     [data-testid="stFileUploader"] {
         background-color: #111827 !important;
         border: 1px solid #1f2937 !important;
         border-radius: 1rem !important;
         padding: 0.9rem !important;
-    }
-
-    [data-testid="stAudioInput"] > div,
-    [data-testid="stAudioInput"] section,
-    [data-testid="stAudioInput"] [data-testid="stAudioInputWaveSurfer"] {
-        background-color: #0f172a !important;
-        color: #f3f4f6 !important;
-        border-radius: 0.7rem !important;
-    }
-
-    div[data-testid="stSelectbox"] > div > div,
-    div[data-testid="stTextInput"] input {
-        background-color: #111827 !important;
-        color: #f3f4f6 !important;
-        border: 1px solid #1f2937 !important;
-        border-radius: 0.65rem !important;
     }
 
     div.stButton > button {
@@ -118,27 +127,12 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
-# Contexto: lista desplegable + cuadro de una linea
-context_options = [
-    "Presentacion o exposicion en publico",
-    "Reunion de equipo o liderazgo",
-    "Pitch comercial o venta",
-    "Entrevista o conversacion clave",
-    "Otro contexto"
-]
-
-selected_context = st.selectbox(
-    "Selecciona el contexto en el que comunicas",
-    options=context_options,
-    index=0
+# Un solo cuadro opcional para el contexto con ejemplos en el enunciado
+context_input = st.text_input(
+    "Contexto (opcional) — Ej.: abriendo una charla ante directivos o presentando un pitch a clientes",
+    placeholder="Escribe aquí en una línea el contexto de tu intervención..."
 )
-
-custom_context = st.text_input(
-    "Contexto en una linea",
-    placeholder="Ej. Abriendo una charla de 20 minutos ante directivos sobre cambios en el equipo"
-)
-
-final_context = custom_context.strip() if custom_context.strip() else selected_context
+final_context = context_input.strip()
 
 # Botones centrados para grabar audio o video
 record_mode = st.pills(
@@ -182,7 +176,7 @@ elif record_mode == "Grabar Video":
                 border-radius: 0.6rem; padding: 0.5rem 1.1rem; font-weight: 600; font-size: 0.88rem;
             ">Guardar video</a>
         </div>
-        <div id="vidStatus" style="font-size: 0.8rem; color: #9ca3af; margin-bottom: 0.6rem;">
+        <div id="vidStatus" style="font-size: 0.8rem; color: #d1d5db; margin-bottom: 0.6rem;">
             Pulsa Grabar video para iniciar la camara y el microfono.
         </div>
         <video id="vidPreview" autoplay muted playsinline style="
@@ -285,12 +279,14 @@ if media_to_process is not None and client is not None:
                 if remote_file.state.name != "ACTIVE":
                     raise Exception("El archivo no pudo ser procesado.")
 
+                context_line = f'Contexto indicado por el usuario: "{final_context}".' if final_context else "No se indico un contexto especifico; evalua el arranque de una exposicion general."
+
                 prompt = f"""
                 Actua como coach de oratoria y comunicacion persuasiva de Cuarto Espacio.
-                Contexto de comunicacion del usuario: "{final_context}".
-                El usuario acaba de grabar su presentacion inicial como si arrancara una exposicion en ese contexto.
+                {context_line}
+                El usuario acaba de grabar su presentacion inicial como si arrancara una exposicion.
                 Responde en UN SOLO PARRAFO concreto, directo y sin listas ni viñetas (de entre 4 y 6 oraciones).
-                Di que impacto logra en el arranque de su presentacion y que punto puntual debe mejorar de inmediato para generar mayor conviccion en ese contexto.
+                Di que impacto logra en el arranque de su presentacion y que punto puntual debe mejorar de inmediato para generar mayor conviccion.
                 """
 
                 response = client.models.generate_content(
