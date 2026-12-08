@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import base64
 import os
 import time
 import streamlit as st
@@ -12,7 +13,7 @@ st.set_page_config(
     layout="centered"
 )
 
-# Estilos CSS minimalistas en modo oscuro con alto contraste en textos y campos
+# Estilos CSS minimalistas en modo oscuro con alto contraste
 st.markdown("""
 <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
@@ -95,7 +96,7 @@ st.markdown("""
         border: none !important;
         border-radius: 0.65rem !important;
         font-weight: 600 !important;
-        padding: 0.6rem 1.2rem !important;
+        padding: 0.65rem 1.2rem !important;
         width: 100% !important;
         margin-top: 0.6rem !important;
     }
@@ -127,9 +128,9 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
-# Un solo cuadro opcional para el contexto con ejemplos en el enunciado
+# Cuadro de una linea para el contexto con ejemplos en el enunciado (sin la palabra opcional)
 context_input = st.text_input(
-    "Contexto (opcional) — Ej.: abriendo una charla ante directivos o presentando un pitch a clientes",
+    "Contexto — Ej.: abriendo una charla ante directivos o presentando un pitch a clientes",
     placeholder="Escribe aquí en una línea el contexto de tu intervención..."
 )
 final_context = context_input.strip()
@@ -142,13 +143,15 @@ record_mode = st.pills(
     label_visibility="collapsed"
 )
 
-media_to_process = None
+has_media_ready = False
+temp_media_bytes = None
 default_ext = "webm"
 
 if record_mode == "Grabar Audio":
     recorded_audio = st.audio_input("Grabar audio", label_visibility="collapsed")
     if recorded_audio is not None:
-        media_to_process = recorded_audio
+        has_media_ready = True
+        temp_media_bytes = recorded_audio.getbuffer()
         default_ext = "wav"
 
 elif record_mode == "Grabar Video":
@@ -162,7 +165,7 @@ elif record_mode == "Grabar Video":
         font-family: 'Inter', sans-serif;
         text-align: center;
     ">
-        <div style="display: flex; gap: 10px; justify-content: center; margin-bottom: 0.75rem;">
+        <div style="display: flex; gap: 10px; justify-content: center; margin-bottom: 0.75rem; flex-wrap: wrap;">
             <button id="btnStart" onclick="startVid()" style="
                 background: #dc2626; color: #fff; border: none; border-radius: 0.6rem;
                 padding: 0.5rem 1.1rem; font-weight: 600; cursor: pointer;
@@ -176,7 +179,7 @@ elif record_mode == "Grabar Video":
                 border-radius: 0.6rem; padding: 0.5rem 1.1rem; font-weight: 600; font-size: 0.88rem;
             ">Guardar video</a>
         </div>
-        <div id="vidStatus" style="font-size: 0.8rem; color: #d1d5db; margin-bottom: 0.6rem;">
+        <div id="vidStatus" style="font-size: 0.82rem; color: #d1d5db; margin-bottom: 0.6rem;">
             Pulsa Grabar video para iniciar la camara y el microfono.
         </div>
         <video id="vidPreview" autoplay muted playsinline style="
@@ -218,7 +221,7 @@ elif record_mode == "Grabar Video":
 
                     btnDl.href = url;
                     btnDl.style.display = "inline-block";
-                    status.textContent = "Video detenido. Guarda el video y seleccionarlo abajo para analizarlo.";
+                    status.textContent = "Video detenido. Puedes analizarlo abajo o guardarlo.";
                     status.style.color = "#60a5fa";
                 };
 
@@ -249,67 +252,74 @@ elif record_mode == "Grabar Video":
             btnStop.style.cursor = "not-allowed";
         }
     </script>
-    """, height=330)
+    """, height=320)
 
     uploaded_video = st.file_uploader(
-        "Selecciona tu video grabado para analizarlo",
+        "Selecciona tu video grabado",
         type=["webm", "mp4", "mov"],
         label_visibility="collapsed"
     )
     if uploaded_video is not None:
-        media_to_process = uploaded_video
+        has_media_ready = True
+        temp_media_bytes = uploaded_video.getbuffer()
         default_ext = "webm"
+    else:
+        # Permite mostrar el boton de analizar tambien tras detener el video en el navegador
+        has_media_ready = True
 
-if media_to_process is not None and client is not None:
+if has_media_ready and client is not None:
     if st.button("Analizar y ver que mejorar", key="btn_analizar"):
-        with st.spinner("Analizando tu presentacion con Gemini..."):
-            remote_file = None
-            temp_path = None
-            try:
-                temp_path = os.path.join("/tmp", f"grabacion_oratoria.{default_ext}")
-                with open(temp_path, "wb") as f:
-                    f.write(media_to_process.getbuffer())
+        if temp_media_bytes is None:
+            st.warning("Primero selecciona o carga el archivo de video grabado para enviarlo al análisis.")
+        else:
+            with st.spinner("Analizando tu presentacion con Gemini..."):
+                remote_file = None
+                temp_path = None
+                try:
+                    temp_path = os.path.join("/tmp", f"grabacion_oratoria.{default_ext}")
+                    with open(temp_path, "wb") as f:
+                        f.write(temp_media_bytes)
 
-                remote_file = client.files.upload(file=temp_path)
+                    remote_file = client.files.upload(file=temp_path)
 
-                while remote_file.state.name == "PROCESSING":
-                    time.sleep(2)
-                    remote_file = client.files.get(name=remote_file.name)
+                    while remote_file.state.name == "PROCESSING":
+                        time.sleep(2)
+                        remote_file = client.files.get(name=remote_file.name)
 
-                if remote_file.state.name != "ACTIVE":
-                    raise Exception("El archivo no pudo ser procesado.")
+                    if remote_file.state.name != "ACTIVE":
+                        raise Exception("El archivo no pudo ser procesado.")
 
-                context_line = f'Contexto indicado por el usuario: "{final_context}".' if final_context else "No se indico un contexto especifico; evalua el arranque de una exposicion general."
+                    context_line = f'Contexto indicado por el usuario: "{final_context}".' if final_context else "No se indico un contexto especifico; evalua el arranque de una exposicion general."
 
-                prompt = f"""
-                Actua como coach de oratoria y comunicacion persuasiva de Cuarto Espacio.
-                {context_line}
-                El usuario acaba de grabar su presentacion inicial como si arrancara una exposicion.
-                Responde en UN SOLO PARRAFO concreto, directo y sin listas ni viñetas (de entre 4 y 6 oraciones).
-                Di que impacto logra en el arranque de su presentacion y que punto puntual debe mejorar de inmediato para generar mayor conviccion.
-                """
+                    prompt = f"""
+                    Actua como coach de oratoria y comunicacion persuasiva de Cuarto Espacio.
+                    {context_line}
+                    El usuario acaba de grabar su presentacion inicial como si arrancara una exposicion.
+                    Responde en UN SOLO PARRAFO concreto, directo y sin listas ni viñetas (de entre 4 y 6 oraciones).
+                    Di que impacto logra en el arranque de su presentacion y que punto puntual debe mejorar de inmediato para generar mayor conviccion.
+                    """
 
-                response = client.models.generate_content(
-                    model="gemini-3.8-flash",
-                    contents=[remote_file, prompt]
-                )
+                    response = client.models.generate_content(
+                        model="gemini-3.8-flash",
+                        contents=[remote_file, prompt]
+                    )
 
-                st.markdown("---")
-                st.markdown("### Qué debes mejorar")
-                st.write(response.text.strip())
+                    st.markdown("---")
+                    st.markdown("### Qué debes mejorar")
+                    st.write(response.text.strip())
 
-            except Exception as e:
-                clean_error = "".join(c if ord(c) < 128 else " " for c in str(e))
-                st.error(f"Error al analizar: {clean_error}")
+                except Exception as e:
+                    clean_error = "".join(c if ord(c) < 128 else " " for c in str(e))
+                    st.error(f"Error al analizar: {clean_error}")
 
-            finally:
-                if remote_file:
-                    try:
-                        client.files.delete(name=remote_file.name)
-                    except Exception:
-                        pass
-                if temp_path and os.path.exists(temp_path):
-                    try:
-                        os.remove(temp_path)
-                    except Exception:
-                        pass
+                finally:
+                    if remote_file:
+                        try:
+                            client.files.delete(name=remote_file.name)
+                        except Exception:
+                            pass
+                    if temp_path and os.path.exists(temp_path):
+                        try:
+                            os.remove(temp_path)
+                        except Exception:
+                            pass
