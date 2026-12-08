@@ -72,6 +72,14 @@ st.markdown("""
         border-radius: 0.7rem !important;
     }
 
+    div[data-testid="stSelectbox"] > div > div,
+    div[data-testid="stTextInput"] input {
+        background-color: #111827 !important;
+        color: #f3f4f6 !important;
+        border: 1px solid #1f2937 !important;
+        border-radius: 0.65rem !important;
+    }
+
     div.stButton > button {
         background-color: #1d4ed8 !important;
         color: #ffffff !important;
@@ -110,6 +118,29 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
+# Contexto: lista desplegable + cuadro de una linea
+context_options = [
+    "Presentacion o exposicion en publico",
+    "Reunion de equipo o liderazgo",
+    "Pitch comercial o venta",
+    "Entrevista o conversacion clave",
+    "Otro contexto"
+]
+
+selected_context = st.selectbox(
+    "Selecciona el contexto en el que comunicas",
+    options=context_options,
+    index=0
+)
+
+custom_context = st.text_input(
+    "Contexto en una linea",
+    placeholder="Ej. Abriendo una charla de 20 minutos ante directivos sobre cambios en el equipo"
+)
+
+final_context = custom_context.strip() if custom_context.strip() else selected_context
+
+# Botones centrados para grabar audio o video
 record_mode = st.pills(
     "Modo de grabacion",
     options=["Grabar Audio", "Grabar Video"],
@@ -254,10 +285,12 @@ if media_to_process is not None and client is not None:
                 if remote_file.state.name != "ACTIVE":
                     raise Exception("El archivo no pudo ser procesado.")
 
-                prompt = """
+                prompt = f"""
                 Actua como coach de oratoria y comunicacion persuasiva de Cuarto Espacio.
+                Contexto de comunicacion del usuario: "{final_context}".
+                El usuario acaba de grabar su presentacion inicial como si arrancara una exposicion en ese contexto.
                 Responde en UN SOLO PARRAFO concreto, directo y sin listas ni viñetas (de entre 4 y 6 oraciones).
-                Di que impacto logra en el arranque de su presentacion y que punto puntual debe mejorar de inmediato para generar mayor conviccion.
+                Di que impacto logra en el arranque de su presentacion y que punto puntual debe mejorar de inmediato para generar mayor conviccion en ese contexto.
                 """
 
                 response = client.models.generate_content(
