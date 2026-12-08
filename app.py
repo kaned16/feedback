@@ -1,7 +1,8 @@
-# -*- coding: utf-8 -*-
+}# -*- coding: utf-8 -*-
 import os
 import time
 import streamlit as st
+import streamlit.components.v1 as components
 from google import genai
 
 # Configuracion de la pagina, titulo y favicon oficial de Cuarto Espacio
@@ -39,36 +40,36 @@ st.markdown("""
         font-weight: 700;
     }
 
-    /* Centrado horizontal exacto de Grabar Audio y Grabar Video */
-    div[data-testid="stPills"],
-    div[data-testid="stButtonGroup"] {
-        display: flex !important;
-        justify-content: center !important;
-        align-items: center !important;
+    .stButtonGroup,
+    [data-testid="stButtonGroup"],
+    [data-testid="stPills"] {
         width: 100% !important;
-    }
-
-    div[data-testid="stPills"] > div,
-    div[data-testid="stButtonGroup"] > div {
         display: flex !important;
         justify-content: center !important;
-        align-items: center !important;
-        margin: 0 auto !important;
     }
 
-    /* Marco oscuro para audio y camara */
-    div[data-testid="stAudioInput"],
-    div[data-testid="stCameraInput"] {
+    .stButtonGroup > div,
+    [data-testid="stButtonGroup"] > div,
+    [data-testid="stPills"] > div {
+        margin-left: auto !important;
+        margin-right: auto !important;
+        justify-content: center !important;
+    }
+
+    [data-testid="stAudioInput"],
+    [data-testid="stFileUploader"] {
         background-color: #111827 !important;
         border: 1px solid #1f2937 !important;
         border-radius: 1rem !important;
         padding: 0.9rem !important;
     }
 
-    /* Oscurecer barra interna de audio manteniendo visibilidad del microfono */
-    div[data-testid="stAudioInput"] section {
-        filter: invert(0.92) hue-rotate(180deg);
-        border-radius: 0.65rem;
+    [data-testid="stAudioInput"] > div,
+    [data-testid="stAudioInput"] section,
+    [data-testid="stAudioInput"] [data-testid="stAudioInputWaveSurfer"] {
+        background-color: #0f172a !important;
+        color: #f3f4f6 !important;
+        border-radius: 0.7rem !important;
     }
 
     div.stButton > button {
@@ -109,7 +110,6 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
-# Botones centrados para grabar audio o video
 record_mode = st.pills(
     "Modo de grabacion",
     options=["Grabar Audio", "Grabar Video"],
@@ -118,7 +118,7 @@ record_mode = st.pills(
 )
 
 media_to_process = None
-default_ext = "wav"
+default_ext = "webm"
 
 if record_mode == "Grabar Audio":
     recorded_audio = st.audio_input("Grabar audio", label_visibility="collapsed")
@@ -127,10 +127,113 @@ if record_mode == "Grabar Audio":
         default_ext = "wav"
 
 elif record_mode == "Grabar Video":
-    recorded_cam = st.camera_input("Grabar video", label_visibility="collapsed")
-    if recorded_cam is not None:
-        media_to_process = recorded_cam
-        default_ext = "jpg"
+    components.html("""
+    <div style="
+        background: #111827;
+        border: 1px solid #1f2937;
+        border-radius: 1rem;
+        padding: 1rem;
+        color: #f3f4f6;
+        font-family: 'Inter', sans-serif;
+        text-align: center;
+    ">
+        <div style="display: flex; gap: 10px; justify-content: center; margin-bottom: 0.75rem;">
+            <button id="btnStart" onclick="startVid()" style="
+                background: #dc2626; color: #fff; border: none; border-radius: 0.6rem;
+                padding: 0.5rem 1.1rem; font-weight: 600; cursor: pointer;
+            ">Grabar video</button>
+            <button id="btnStop" onclick="stopVid()" disabled style="
+                background: #374151; color: #9ca3af; border: none; border-radius: 0.6rem;
+                padding: 0.5rem 1.1rem; font-weight: 600; cursor: not-allowed;
+            ">Detener</button>
+            <a id="btnDownload" download="presentacion_video.webm" style="
+                display: none; background: #1d4ed8; color: #fff; text-decoration: none;
+                border-radius: 0.6rem; padding: 0.5rem 1.1rem; font-weight: 600; font-size: 0.88rem;
+            ">Guardar video</a>
+        </div>
+        <div id="vidStatus" style="font-size: 0.8rem; color: #9ca3af; margin-bottom: 0.6rem;">
+            Pulsa Grabar video para iniciar la camara y el microfono.
+        </div>
+        <video id="vidPreview" autoplay muted playsinline style="
+            width: 100%; max-width: 340px; border-radius: 0.75rem; border: 1px solid #1f2937; background: #030712;
+        "></video>
+    </div>
+    <script>
+        let recorder = null;
+        let chunks = [];
+        let stream = null;
+
+        async function startVid() {
+            const btnStart = document.getElementById("btnStart");
+            const btnStop = document.getElementById("btnStop");
+            const btnDl = document.getElementById("btnDownload");
+            const status = document.getElementById("vidStatus");
+            const vid = document.getElementById("vidPreview");
+
+            chunks = [];
+            btnDl.style.display = "none";
+
+            try {
+                stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: true });
+                vid.srcObject = stream;
+                vid.muted = true;
+                vid.controls = false;
+
+                recorder = new MediaRecorder(stream);
+                recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
+                recorder.onstop = () => {
+                    const blob = new Blob(chunks, { type: recorder.mimeType || "video/webm" });
+                    const url = URL.createObjectURL(blob);
+                    stream.getTracks().forEach(t => t.stop());
+
+                    vid.srcObject = null;
+                    vid.muted = false;
+                    vid.controls = true;
+                    vid.src = url;
+
+                    btnDl.href = url;
+                    btnDl.style.display = "inline-block";
+                    status.textContent = "Video detenido. Guarda el video y seleccionarlo abajo para analizarlo.";
+                    status.style.color = "#60a5fa";
+                };
+
+                recorder.start();
+                btnStart.disabled = true;
+                btnStart.style.opacity = "0.5";
+                btnStop.disabled = false;
+                btnStop.style.background = "#1d4ed8";
+                btnStop.style.color = "#fff";
+                btnStop.style.cursor = "pointer";
+                status.textContent = "Grabando video...";
+                status.style.color = "#f87171";
+            } catch (err) {
+                status.textContent = "Error al abrir camara/microfono: " + err.message;
+                status.style.color = "#f87171";
+            }
+        }
+
+        function stopVid() {
+            const btnStart = document.getElementById("btnStart");
+            const btnStop = document.getElementById("btnStop");
+            if (recorder && recorder.state === "recording") recorder.stop();
+            btnStart.disabled = false;
+            btnStart.style.opacity = "1";
+            btnStop.disabled = true;
+            btnStop.style.background = "#374151";
+            btnStop.style.color = "#9ca3af";
+            btnStop.style.cursor = "not-allowed";
+        }
+    </script>
+    """, height=330)
+
+    uploaded_video = st.file_uploader(
+        "Selecciona tu video grabado para analizarlo",
+        type=["webm", "mp4", "mov"],
+        label_visibility="collapsed"
+    )
+    if uploaded_video is not None:
+        media_to_process = uploaded_video
+        default_ext = "webm"
 
 if media_to_process is not None and client is not None:
     if st.button("Analizar y ver que mejorar", key="btn_analizar"):
