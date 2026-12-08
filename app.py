@@ -1,9 +1,7 @@
 # -*- coding: utf-8 -*-
-import base64
 import os
 import time
 import streamlit as st
-import streamlit.components.v1 as components
 from google import genai
 
 # Configuracion de la pagina, titulo y favicon oficial de Cuarto Espacio
@@ -51,6 +49,23 @@ st.markdown("""
         justify-content: center !important;
     }
 
+    div[data-testid="stAudioInput"], div[data-testid="stCameraInput"] {
+        background-color: #111827 !important;
+        border: 1px solid #1f2937 !important;
+        border-radius: 1rem !important;
+        padding: 0.9rem !important;
+    }
+
+    div[data-testid="stAudioInput"] section, div[data-testid="stCameraInput"] section {
+        background-color: #0b0f19 !important;
+        border: 1px dashed #374151 !important;
+        border-radius: 0.75rem !important;
+    }
+
+    div[data-testid="stAudioInput"] *, div[data-testid="stCameraInput"] * {
+        color: #f3f4f6 !important;
+    }
+
     div.stButton > button {
         background-color: #1d4ed8 !important;
         color: #ffffff !important;
@@ -59,7 +74,7 @@ st.markdown("""
         font-weight: 600 !important;
         padding: 0.6rem 1.2rem !important;
         width: 100% !important;
-        margin-top: 0.5rem !important;
+        margin-top: 0.6rem !important;
     }
 
     div.stButton > button:hover {
@@ -89,212 +104,37 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
-# Solo dos modos: Grabar Video o Grabar Audio
 record_mode = st.pills(
     "Modo de grabacion",
-    options=["Grabar Video", "Grabar Audio"],
-    default="Grabar Video",
+    options=["Grabar Audio", "Grabar Video"],
+    default="Grabar Audio",
     label_visibility="collapsed"
 )
 
-is_video = record_mode == "Grabar Video"
-media_kind = "video" if is_video else "audio"
+media_to_process = None
+default_ext = "wav"
 
-# Componente HTML5 con botones de Grabar y Detener (sin cronometro)
-recorder_html = f"""
-<div style="
-    background: #111827;
-    border: 1px solid #1f2937;
-    border-radius: 1rem;
-    padding: 1.1rem;
-    color: #f3f4f6;
-    font-family: 'Inter', sans-serif;
-">
-    <div style="display: flex; gap: 10px; justify-content: center; margin-bottom: 0.85rem;">
-        <button id="btn-start" onclick="startRecording()" style="
-            background: #dc2626;
-            color: #ffffff;
-            border: none;
-            border-radius: 0.6rem;
-            padding: 0.55rem 1.2rem;
-            font-size: 0.88rem;
-            font-weight: 600;
-            cursor: pointer;
-        ">Grabar { "video" if is_video else "audio" }</button>
-        <button id="btn-stop" onclick="stopRecording()" disabled style="
-            background: #374151;
-            color: #9ca3af;
-            border: none;
-            border-radius: 0.6rem;
-            padding: 0.55rem 1.2rem;
-            font-size: 0.88rem;
-            font-weight: 600;
-            cursor: not-allowed;
-        ">Detener</button>
-    </div>
+if record_mode == "Grabar Audio":
+    recorded_audio = st.audio_input("Grabar audio", label_visibility="collapsed")
+    if recorded_audio is not None:
+        media_to_process = recorded_audio
+        default_ext = "wav"
 
-    <div id="status-text" style="text-align: center; font-size: 0.8rem; color: #9ca3af; margin-bottom: 0.75rem;">
-        Listo para grabar (max. 60s).
-    </div>
+elif record_mode == "Grabar Video":
+    recorded_cam = st.camera_input("Grabar video", label_visibility="collapsed")
+    if recorded_cam is not None:
+        media_to_process = recorded_cam
+        default_ext = "jpg"
 
-    <div style="display: flex; justify-content: center;">
-        {"<video id='preview' autoplay muted playsinline style='display:none; width:100%; max-width:340px; border-radius:0.75rem; border:1px solid #1f2937;'></video>" if is_video else ""}
-        <audio id="audio-playback" controls style="display:none; width:100%; max-width:360px;"></audio>
-    </div>
-</div>
-
-<script>
-    const mode = "{media_kind}";
-    let mediaRecorder = null;
-    let chunks = [];
-    let streamRef = null;
-    let autoStopTimeout = null;
-
-    function sendToStreamlit(payload) {{
-        window.parent.postMessage({{
-            isStreamlitMessage: true,
-            type: "streamlit:setComponentValue",
-            value: payload
-        }}, "*");
-    }}
-
-    window.addEventListener("load", () => {{
-        window.parent.postMessage({{
-            isStreamlitMessage: true,
-            type: "streamlit:componentReady",
-            apiVersion: 1
-        }}, "*");
-    }});
-
-    async function startRecording() {{
-        const btnStart = document.getElementById("btn-start");
-        const btnStop = document.getElementById("btn-stop");
-        const statusEl = document.getElementById("status-text");
-        const audioEl = document.getElementById("audio-playback");
-        const videoEl = document.getElementById("preview");
-
-        chunks = [];
-        if (audioEl) audioEl.style.display = "none";
-
-        try {{
-            const constraints = mode === "video"
-                ? {{ video: {{ facingMode: "user" }}, audio: true }}
-                : {{ audio: true }};
-
-            streamRef = await navigator.mediaDevices.getUserMedia(constraints);
-
-            if (mode === "video" && videoEl) {{
-                videoEl.srcObject = streamRef;
-                videoEl.muted = true;
-                videoEl.style.display = "block";
-            }}
-
-            mediaRecorder = new MediaRecorder(streamRef);
-            mediaRecorder.ondataavailable = (e) => {{
-                if (e.data && e.data.size > 0) chunks.push(e.data);
-            }};
-
-            mediaRecorder.onstop = () => {{
-                const mimeType = mediaRecorder.mimeType || (mode === "video" ? "video/webm" : "audio/webm");
-                const blob = new Blob(chunks, {{ type: mimeType }});
-                const url = URL.createObjectURL(blob);
-
-                if (streamRef) {{
-                    streamRef.getTracks().forEach(t => t.stop());
-                }}
-
-                if (mode === "video" && videoEl) {{
-                    videoEl.srcObject = null;
-                    videoEl.muted = false;
-                    videoEl.controls = true;
-                    videoEl.src = url;
-                }} else if (audioEl) {{
-                    audioEl.src = url;
-                    audioEl.style.display = "block";
-                }}
-
-                const reader = new FileReader();
-                reader.onloadend = () => {{
-                    const base64Data = reader.result.split(",")[1];
-                    statusEl.textContent = "Grabacion lista.";
-                    sendToStreamlit({{
-                        kind: mode,
-                        mimeType: mimeType,
-                        base64: base64Data
-                    }});
-                }};
-                reader.readAsDataURL(blob);
-            }};
-
-            mediaRecorder.start();
-            btnStart.disabled = true;
-            btnStart.style.background = "#7f1d1d";
-            btnStart.style.cursor = "not-allowed";
-
-            btnStop.disabled = false;
-            btnStop.style.background = "#1d4ed8";
-            btnStop.style.color = "#ffffff";
-            btnStop.style.cursor = "pointer";
-
-            statusEl.textContent = "Grabando... haz clic en Detener cuando termines.";
-            statusEl.style.color = "#f87171";
-
-            autoStopTimeout = setTimeout(() => {{
-                if (mediaRecorder && mediaRecorder.state === "recording") {{
-                    stopRecording();
-                }}
-            }}, 60000);
-
-        }} catch (err) {{
-            statusEl.textContent = "No se pudo acceder al microfono o camara: " + err.message;
-            statusEl.style.color = "#f87171";
-        }}
-    }}
-
-    function stopRecording() {{
-        if (autoStopTimeout) clearTimeout(autoStopTimeout);
-        const btnStart = document.getElementById("btn-start");
-        const btnStop = document.getElementById("btn-stop");
-        const statusEl = document.getElementById("status-text");
-
-        if (mediaRecorder && mediaRecorder.state === "recording") {{
-            mediaRecorder.stop();
-        }}
-
-        btnStart.disabled = false;
-        btnStart.style.background = "#dc2626";
-        btnStart.style.cursor = "pointer";
-
-        btnStop.disabled = true;
-        btnStop.style.background = "#374151";
-        btnStop.style.color = "#9ca3af";
-        btnStop.style.cursor = "not-allowed";
-
-        statusEl.textContent = "Procesando grabacion...";
-        statusEl.style.color = "#9ca3af";
-    }}
-</script>
-"""
-
-recorded_data = components.html(recorder_html, height=290 if is_video else 155)
-
-if isinstance(recorded_data, dict) and recorded_data.get("base64"):
-    st.session_state["last_recording"] = recorded_data
-
-recording = st.session_state.get("last_recording")
-
-if recording and client is not None:
-    if st.button("Analizar y ver que mejorar", key="btn_analizar_grabacion"):
-        with st.spinner("Analizando tu grabacion con Gemini..."):
+if media_to_process is not None and client is not None:
+    if st.button("Analizar y ver que mejorar", key="btn_analizar"):
+        with st.spinner("Analizando tu presentacion con Gemini..."):
             remote_file = None
             temp_path = None
             try:
-                ext = "mp4" if recording.get("kind") == "video" else "webm"
-                temp_path = os.path.join("/tmp", f"grabacion_oratoria.{ext}")
-                raw_bytes = base64.b64decode(recording["base64"])
-
+                temp_path = os.path.join("/tmp", f"grabacion_oratoria.{default_ext}")
                 with open(temp_path, "wb") as f:
-                    f.write(raw_bytes)
+                    f.write(media_to_process.getbuffer())
 
                 remote_file = client.files.upload(file=temp_path)
 
@@ -308,9 +148,9 @@ if recording and client is not None:
                 prompt = """
                 Actua como coach de oratoria y comunicacion persuasiva de Cuarto Espacio.
                 El usuario acaba de grabar su presentacion inicial como si arrancara una exposicion.
-                Entrega abajo un feedback claro, directo y accionable enfocado en QUE MEJORAR:
+                Entrega un feedback claro, directo y accionable enfocado en QUE MEJORAR:
                 - Que impacto logra en los primeros segundos y en el mensaje.
-                - Que puntos concretos debe mejorar de inmediato (apertura/gancho, tono y ritmo de voz, pausas, claridad, seguridad o presencia).
+                - Que puntos concretos debe mejorar de inmediato (apertura/gancho, tono y ritmo de voz, pausas, claridad o seguridad).
                 - Un ejemplo corto de como reformular su inicio para que tenga mayor impacto.
                 """
 
