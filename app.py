@@ -251,7 +251,10 @@ elif record_mode == "Grabar Video":
             btnAnalyze.style.cursor = "not-allowed";
 
             try {
-                stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: true });
+                stream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 360 } },
+                    audio: true
+                });
                 vid.srcObject = stream;
                 vid.muted = true;
                 vid.controls = false;
@@ -260,7 +263,10 @@ elif record_mode == "Grabar Video":
                     ? "video/webm;codecs=vp8,opus"
                     : (MediaRecorder.isTypeSupported("video/webm") ? "video/webm" : "");
 
-                recorder = mimeChoice ? new MediaRecorder(stream, { mimeType: mimeChoice }) : new MediaRecorder(stream);
+                const options = { audioBitsPerSecond: 64000, videoBitsPerSecond: 450000 };
+                if (mimeChoice) options.mimeType = mimeChoice;
+
+                recorder = new MediaRecorder(stream, options);
                 recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
                 recorder.onstop = () => {
                     const blobType = (recorder.mimeType || "video/webm").split(";")[0];
