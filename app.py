@@ -39,17 +39,24 @@ st.markdown("""
         font-weight: 700;
     }
 
+    /* Centrado horizontal real para las opciones de grabacion */
     div[data-testid="stPills"] {
         display: flex !important;
         justify-content: center !important;
+        align-items: center !important;
         width: 100% !important;
+        margin: 0 auto 0.75rem auto !important;
     }
 
     div[data-testid="stPills"] > div {
+        display: flex !important;
         justify-content: center !important;
+        align-items: center !important;
+        flex-wrap: wrap !important;
+        gap: 8px !important;
+        margin: 0 auto !important;
     }
 
-    /* Contenedor limpio sin pisar el contraste interno del microfono o camara */
     div[data-testid="stAudioInput"], div[data-testid="stCameraInput"] {
         background-color: #111827 !important;
         border: 1px solid #1f2937 !important;
@@ -95,12 +102,15 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
-record_mode = st.pills(
-    "Modo de grabacion",
-    options=["Grabar Audio", "Grabar Video"],
-    default="Grabar Audio",
-    label_visibility="collapsed"
-)
+# Botones centrados para grabar audio o video
+_, col_pills, _ = st.columns([0.1, 0.8, 0.1])
+with col_pills:
+    record_mode = st.pills(
+        "Modo de grabacion",
+        options=["Grabar Audio", "Grabar Video"],
+        default="Grabar Audio",
+        label_visibility="collapsed"
+    )
 
 media_to_process = None
 default_ext = "wav"
@@ -138,11 +148,8 @@ if media_to_process is not None and client is not None:
 
                 prompt = """
                 Actua como coach de oratoria y comunicacion persuasiva de Cuarto Espacio.
-                El usuario acaba de grabar su presentacion inicial como si arrancara una exposicion.
-                Entrega un feedback claro, directo y accionable enfocado en QUE MEJORAR:
-                - Que impacto logra en los primeros segundos y en el mensaje.
-                - Que puntos concretos debe mejorar de inmediato (apertura/gancho, tono y ritmo de voz, pausas, claridad o seguridad).
-                - Un ejemplo corto de como reformular su inicio para que tenga mayor impacto.
+                Responde en UN SOLO PARRAFO concreto, directo y sin listas ni viñetas (de entre 4 y 6 oraciones).
+                Di que impacto logra en el arranque de su presentacion y que punto puntual debe mejorar de inmediato para generar mayor conviccion.
                 """
 
                 response = client.models.generate_content(
@@ -152,7 +159,7 @@ if media_to_process is not None and client is not None:
 
                 st.markdown("---")
                 st.markdown("### Qué debes mejorar")
-                st.markdown(response.text)
+                st.write(response.text.strip())
 
             except Exception as e:
                 clean_error = "".join(c if ord(c) < 128 else " " for c in str(e))
