@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import base64
+import random
 import time
 import streamlit as st
 import streamlit.components.v1 as components
@@ -112,28 +113,53 @@ except Exception:
     client = None
     st.error("Error: Configura tu GEMINI_API_KEY en los Secrets de Streamlit Cloud.")
 
+MODEL_CANDIDATES = [
+    "gemini-3.8-flash",
+    "gemini-3.5-flash",
+    "gemini-2.5-flash",
+]
+
 
 def run_fast_feedback(raw_bytes: bytes, mime_type: str, context_text: str) -> str:
     context_line = (
-        f'Contexto indicado por el usuario: "{context_text}".'
+        f'Contexto: "{context_text}".'
         if context_text
-        else "No se indico un contexto especifico; evalua el arranque de una exposicion general."
+        else "Contexto: arranque de una exposicion general."
     )
 
-    prompt = f"""
-    Actua como coach de oratoria y comunicacion persuasiva de Cuarto Espacio.
-    {context_line}
-    El usuario acaba de grabar su presentacion inicial como si arrancara una exposicion.
-    Responde en UN SOLO PARRAFO concreto, directo y sin listas ni viñetas (de entre 4 y 6 oraciones).
-    Di que impacto logra en el arranque de su presentacion y que punto puntual debe mejorar de inmediato para generar mayor conviccion.
-    """
+    prompt = (
+        f"{context_line} "
+        "Actua como coach de oratoria de Cuarto Espacio. "
+        "Responde en UN SOLO PARRAFO breve (3 a 4 oraciones), sin listas ni viñetas: "
+        "indica que impacto logra en el arranque y que punto puntual debe mejorar de inmediato."
+    )
 
     media_part = types.Part.from_bytes(data=raw_bytes, mime_type=mime_type)
-    response = client.models.generate_content(
-        model="gemini-3.8-flash",
-        contents=[media_part, prompt]
-    )
-    return response.text.strip()
+    last_error = None
+
+    for model_name in MODEL_CANDIDATES:
+        for attempt in range(2):
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=[media_part, prompt],
+                    config=types.GenerateContentConfig(
+                        max_output_tokens=160,
+                        temperature=0.4,
+                    ),
+                )
+                text = (response.text or "").strip()
+                if text:
+                    return text
+            except Exception as e:
+                last_error = e
+                err_str = str(e)
+                if "503" in err_str or "UNAVAILABLE" in err_str or "429" in err_str:
+                    time.sleep(1.5 + attempt + random.uniform(0, 0.8))
+                    continue
+                raise
+
+    raise last_error if last_error else RuntimeError("No se obtuvo respuesta del modelo.")
 
 
 # Encabezado e instruccion
@@ -252,7 +278,7 @@ elif record_mode == "Grabar Video":
 
             try {
                 stream = await navigator.mediaDevices.getUserMedia({
-                    video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 360 } },
+                    video: { facingMode: "user", width: { ideal: 480 }, height: { ideal: 270 }, frameRate: { ideal: 20 } },
                     audio: true
                 });
                 vid.srcObject = stream;
@@ -263,7 +289,7 @@ elif record_mode == "Grabar Video":
                     ? "video/webm;codecs=vp8,opus"
                     : (MediaRecorder.isTypeSupported("video/webm") ? "video/webm" : "");
 
-                const options = { audioBitsPerSecond: 64000, videoBitsPerSecond: 450000 };
+                const options = { audioBitsPerSecond: 48000, videoBitsPerSecond: 250000 };
                 if (mimeChoice) options.mimeType = mimeChoice;
 
                 recorder = new MediaRecorder(stream, options);
