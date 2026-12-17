@@ -129,9 +129,9 @@ def run_fast_feedback(raw_bytes: bytes, mime_type: str, context_text: str) -> st
 
     prompt = (
         f"{context_line} "
-        "Actua como coach de oratoria de Cuarto Espacio. "
-        "Responde en UN SOLO PARRAFO breve (3 a 4 oraciones), sin listas ni viñetas: "
-        "indica que impacto logra en el arranque y que punto puntual debe mejorar de inmediato."
+        "Eres un coach de oratoria y comunicacion persuasiva de Cuarto Espacio. "
+        "Responde SIEMPRE en español, en UN SOLO PARRAFO claro, completo y directo (de 3 a 5 oraciones), sin listas, viñetas ni encabezados: "
+        "explica que impacto logra en el arranque de su intervencion y que punto puntual debe mejorar de inmediato para generar mayor conviccion."
     )
 
     media_part = types.Part.from_bytes(data=raw_bytes, mime_type=mime_type)
@@ -144,18 +144,18 @@ def run_fast_feedback(raw_bytes: bytes, mime_type: str, context_text: str) -> st
                     model=model_name,
                     contents=[media_part, prompt],
                     config=types.GenerateContentConfig(
-                        max_output_tokens=160,
+                        max_output_tokens=600,
                         temperature=0.4,
                     ),
                 )
                 text = (response.text or "").strip()
-                if text:
+                if len(text) > 25:
                     return text
             except Exception as e:
                 last_error = e
                 err_str = str(e)
                 if "503" in err_str or "UNAVAILABLE" in err_str or "429" in err_str:
-                    time.sleep(1.5 + attempt + random.uniform(0, 0.8))
+                    time.sleep(1.2 + attempt + random.uniform(0, 0.5))
                     continue
                 raise
 
