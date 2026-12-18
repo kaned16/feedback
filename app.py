@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import hashlib
 import os
 import random
 import time
@@ -107,7 +108,7 @@ try:
     API_KEY = st.secrets["GEMINI_API_KEY"]
     client = genai.Client(
         api_key=API_KEY,
-        http_options=types.HttpOptions(timeout=60000),
+        http_options=types.HttpOptions(timeout=120000),
     )
 except Exception:
     client = None
@@ -119,14 +120,26 @@ MODEL_CANDIDATES = [
 ]
 
 
-def _build_prompt(context_text: str) -> str:
+def _file_hash(raw_bytes: bytes, context_text: str, scope: str) -> str:
+    h = hashlib.sha256()
+    h.update(raw_bytes)
+    h.update(f"|{context_text}|{scope}".encode("utf-8"))
+    return h.hexdigest()
+
+
+def _build_prompt(context_text: str, scope: str) -> str:
     context_line = (
         f'Contexto: "{context_text}".'
         if context_text
         else "Contexto: arranque de una exposicion general."
     )
+    scope_line = (
+        "Enfocate principalmente en los primeros 20 segundos (arranque y gancho). "
+        if scope == "hook_20s"
+        else "Evalua el clip completo poniendo enfasis en el arranque. "
+    )
     return (
-        f"{context_line} "
+        f"{context_line} {scope_line}"
         "Eres un coach de oratoria y comunicacion persuasiva de Cuarto Espacio. "
         "Responde SIEMPRE en español, en UN SOLO PARRAFO claro, completo y directo (de 3 a 5 oraciones), "
         "sin listas, viñetas ni encabezados: explica que impacto logra en el arranque de su intervencion "
@@ -134,9 +147,10 @@ def _build_prompt(context_text: str) -> str:
     )
 
 
-def _generate_with_retry(contents) -> str:
-    prompt = _build_prompt(st.session_state.get("_current_context", ""))
+def _generate_with_retry(contents, context_text: str, scope: str) -> str:
+    prompt = _build_prompt(context_text, scope)
     last_error = None
+    retryable = ("503", "UNAVAILABLE", "429", "504", "DEADLINE_EXCEEDED", "timeout")
 
     for model_name in MODEL_CANDIDATES:
         for attempt in range(2):
@@ -154,22 +168,27 @@ def _generate_with_retry(contents) -> str:
                     return text
             except Exception as e:
                 last_error = e
-                err_str = str(e)
-                if "503" in err_str or "UNAVAILABLE" in err_str or "429" in err_str or "timeout" in err_str.lower():
-                    time.sleep(1.0 + attempt + random.uniform(0, 0.4))
+                err_str = str(e).lower()
+                if any(tok.lower() in err_str for tok in retryable):
+                    time.sleep(1.5 + attempt + random.uniform(0, 0.6))
                     continue
                 raise
 
     raise last_error if last_error else RuntimeError("No se obtuvo respuesta del modelo.")
 
 
-def analyze_media(raw_bytes: bytes, mime_type: str, ext: str, context_text: str) -> str:
-    st.session_state["_current_context"] = context_text
+def analyze_media(raw_bytes: bytes, mime_type: str, ext: str, context_text: str, scope: str) -> str:
+    cache = st.session_state.setdefault("analysis_cache", {})
+    key = _file_hash(raw_bytes, context_text, scope)
+    if key in cache:
+        return cache[key]
 
-    # Para clips ligeros (< 15 MB) usamos bytes directos; si es mayor, usamos Files API
-    if len(raw_bytes) < 15 * 1024 * 1024:
+    is_video = mime_type.startswith("video/")
+    if not is_video and len(raw_bytes) < 3 * 1024 * 1024:
         part = types.Part.from_bytes(data=raw_bytes, mime_type=mime_type)
-        return _generate_with_retry([part])
+        result = _generate_with_retry([part], context_text, scope)
+        cache[key] = result
+        return result
 
     remote_file = None
     temp_path = None
@@ -186,7 +205,9 @@ def analyze_media(raw_bytes: bytes, mime_type: str, ext: str, context_text: str)
         if remote_file.state.name != "ACTIVE":
             raise RuntimeError("El archivo no pudo ser procesado.")
 
-        return _generate_with_retry([remote_file])
+        result = _generate_with_retry([remote_file], context_text, scope)
+        cache[key] = result
+        return result
     finally:
         if remote_file:
             try:
@@ -236,6 +257,7 @@ if record_mode == "Grabar Audio":
                         "audio/wav",
                         "wav",
                         final_context,
+                        "full",
                     )
                     st.session_state["last_feedback"] = feedback
                     st.session_state["last_error"] = None
@@ -251,6 +273,13 @@ elif record_mode == "Cargar Video":
     )
     if uploaded_video is not None:
         st.video(uploaded_video)
+        scope_choice = st.radio(
+            "Alcance del análisis",
+            options=["hook_20s", "full"],
+            format_func=lambda x: "Primeros 20 s (más rápido)" if x == "hook_20s" else "Video completo",
+            horizontal=True,
+            label_visibility="collapsed",
+        )
         if client is not None and st.button("Analizar", key="btn_analizar_video"):
             ext = (uploaded_video.name.split(".")[-1] or "mp4").lower()
             mime_map = {
@@ -267,6 +296,7 @@ elif record_mode == "Cargar Video":
                         mime_type,
                         ext,
                         final_context,
+                        scope_choice,
                     )
                     st.session_state["last_feedback"] = feedback
                     st.session_state["last_error"] = None
