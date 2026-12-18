@@ -1,20 +1,17 @@
 # -*- coding: utf-8 -*-
-import base64
+import os
 import random
 import time
 import streamlit as st
-import streamlit.components.v1 as components
 from google import genai
 from google.genai import types
 
-# Configuracion de la pagina, titulo y favicon oficial de Cuarto Espacio
 st.set_page_config(
     page_title="Cuarto Espacio | Simulador de Oratoria",
     page_icon="https://cuartoespacio.co/wp-content/uploads/2021/04/cropped-favicon-1-32x32.png",
     layout="centered"
 )
 
-# Estilos CSS minimalistas en modo oscuro con alto contraste
 st.markdown("""
 <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
@@ -81,7 +78,8 @@ st.markdown("""
         opacity: 1 !important;
     }
 
-    [data-testid="stAudioInput"] {
+    [data-testid="stAudioInput"],
+    [data-testid="stFileUploader"] {
         background-color: #111827 !important;
         border: 1px solid #1f2937 !important;
         border-radius: 1rem !important;
@@ -105,36 +103,39 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# Carga segura de la API Key desde Streamlit Secrets
 try:
     API_KEY = st.secrets["GEMINI_API_KEY"]
-    client = genai.Client(api_key=API_KEY)
+    client = genai.Client(
+        api_key=API_KEY,
+        http_options=types.HttpOptions(timeout=60000),
+    )
 except Exception:
     client = None
     st.error("Error: Configura tu GEMINI_API_KEY en los Secrets de Streamlit Cloud.")
 
 MODEL_CANDIDATES = [
     "gemini-3.8-flash",
-    "gemini-3.5-flash",
     "gemini-2.5-flash",
 ]
 
 
-def run_fast_feedback(raw_bytes: bytes, mime_type: str, context_text: str) -> str:
+def _build_prompt(context_text: str) -> str:
     context_line = (
         f'Contexto: "{context_text}".'
         if context_text
         else "Contexto: arranque de una exposicion general."
     )
-
-    prompt = (
+    return (
         f"{context_line} "
         "Eres un coach de oratoria y comunicacion persuasiva de Cuarto Espacio. "
-        "Responde SIEMPRE en español, en UN SOLO PARRAFO claro, completo y directo (de 3 a 5 oraciones), sin listas, viñetas ni encabezados: "
-        "explica que impacto logra en el arranque de su intervencion y que punto puntual debe mejorar de inmediato para generar mayor conviccion."
+        "Responde SIEMPRE en español, en UN SOLO PARRAFO claro, completo y directo (de 3 a 5 oraciones), "
+        "sin listas, viñetas ni encabezados: explica que impacto logra en el arranque de su intervencion "
+        "y que punto puntual debe mejorar de inmediato para generar mayor conviccion."
     )
 
-    media_part = types.Part.from_bytes(data=raw_bytes, mime_type=mime_type)
+
+def _generate_with_retry(contents) -> str:
+    prompt = _build_prompt(st.session_state.get("_current_context", ""))
     last_error = None
 
     for model_name in MODEL_CANDIDATES:
@@ -142,7 +143,7 @@ def run_fast_feedback(raw_bytes: bytes, mime_type: str, context_text: str) -> st
             try:
                 response = client.models.generate_content(
                     model=model_name,
-                    contents=[media_part, prompt],
+                    contents=[*contents, prompt],
                     config=types.GenerateContentConfig(
                         max_output_tokens=600,
                         temperature=0.4,
@@ -154,38 +155,72 @@ def run_fast_feedback(raw_bytes: bytes, mime_type: str, context_text: str) -> st
             except Exception as e:
                 last_error = e
                 err_str = str(e)
-                if "503" in err_str or "UNAVAILABLE" in err_str or "429" in err_str:
-                    time.sleep(1.2 + attempt + random.uniform(0, 0.5))
+                if "503" in err_str or "UNAVAILABLE" in err_str or "429" in err_str or "timeout" in err_str.lower():
+                    time.sleep(1.0 + attempt + random.uniform(0, 0.4))
                     continue
                 raise
 
     raise last_error if last_error else RuntimeError("No se obtuvo respuesta del modelo.")
 
 
-# Encabezado e instruccion
+def analyze_media(raw_bytes: bytes, mime_type: str, ext: str, context_text: str) -> str:
+    st.session_state["_current_context"] = context_text
+
+    # Para clips ligeros (< 15 MB) usamos bytes directos; si es mayor, usamos Files API
+    if len(raw_bytes) < 15 * 1024 * 1024:
+        part = types.Part.from_bytes(data=raw_bytes, mime_type=mime_type)
+        return _generate_with_retry([part])
+
+    remote_file = None
+    temp_path = None
+    try:
+        temp_path = os.path.join("/tmp", f"oratoria_{int(time.time())}.{ext}")
+        with open(temp_path, "wb") as f:
+            f.write(raw_bytes)
+
+        remote_file = client.files.upload(file=temp_path)
+        while remote_file.state.name == "PROCESSING":
+            time.sleep(2)
+            remote_file = client.files.get(name=remote_file.name)
+
+        if remote_file.state.name != "ACTIVE":
+            raise RuntimeError("El archivo no pudo ser procesado.")
+
+        return _generate_with_retry([remote_file])
+    finally:
+        if remote_file:
+            try:
+                client.files.delete(name=remote_file.name)
+            except Exception:
+                pass
+        if temp_path and os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except Exception:
+                pass
+
+
 st.markdown("""
 <div style="text-align: center; max-width: 42rem; margin: 0 auto 1.2rem auto;">
     <h2 style="font-size: 1.65rem; font-weight: 800; letter-spacing: -0.025em; margin-bottom: 0.5rem;">
         Evalua tu oratoria con precision de experto
     </h2>
     <p style="color: #d1d5db; font-size: 0.92rem; line-height: 1.5; margin: 0;">
-        Haz click en grabar y preséntate como si iniciaras una exposición,<br>
+        Haz click en grabar o sube tu clip como si iniciaras una exposición,<br>
         Te diremos que impacto logras y como mejorarlo
     </p>
 </div>
 """, unsafe_allow_html=True)
 
-# Cuadro de una linea para el contexto con ejemplos en el enunciado
 context_input = st.text_input(
     "Contexto — Ej.: abriendo una charla ante directivos o presentando un pitch a clientes",
     placeholder="Escribe aquí en una línea el contexto de tu intervención..."
 )
 final_context = context_input.strip()
 
-# Botones centrados para grabar audio o video
 record_mode = st.pills(
-    "Modo de grabacion",
-    options=["Grabar Audio", "Grabar Video"],
+    "Modo de entrada",
+    options=["Grabar Audio", "Cargar Video"],
     default="Grabar Audio",
     label_visibility="collapsed"
 )
@@ -196,190 +231,53 @@ if record_mode == "Grabar Audio":
         if st.button("Analizar", key="btn_analizar_audio"):
             with st.spinner("Analizando..."):
                 try:
-                    feedback = run_fast_feedback(
+                    feedback = analyze_media(
                         bytes(recorded_audio.getbuffer()),
                         "audio/wav",
-                        final_context
+                        "wav",
+                        final_context,
                     )
-                    st.markdown("---")
-                    st.markdown("### Qué debes mejorar")
-                    st.write(feedback)
+                    st.session_state["last_feedback"] = feedback
+                    st.session_state["last_error"] = None
                 except Exception as e:
                     clean_error = "".join(c if ord(c) < 128 else " " for c in str(e))
-                    st.error(f"Error al analizar: {clean_error}")
+                    st.session_state["last_error"] = f"Error al analizar: {clean_error}"
 
-elif record_mode == "Grabar Video":
-    video_payload = components.html("""
-    <div style="
-        background: #111827;
-        border: 1px solid #1f2937;
-        border-radius: 1rem;
-        padding: 1rem;
-        color: #f3f4f6;
-        font-family: 'Inter', sans-serif;
-        text-align: center;
-    ">
-        <div style="display: flex; gap: 10px; justify-content: center; margin-bottom: 0.75rem; flex-wrap: wrap;">
-            <button id="btnStart" onclick="startVid()" style="
-                background: #dc2626; color: #fff; border: none; border-radius: 0.6rem;
-                padding: 0.5rem 1.05rem; font-weight: 600; cursor: pointer;
-            ">Grabar video</button>
-            <button id="btnStop" onclick="stopVid()" disabled style="
-                background: #374151; color: #9ca3af; border: none; border-radius: 0.6rem;
-                padding: 0.5rem 1.05rem; font-weight: 600; cursor: not-allowed;
-            ">Detener</button>
-            <button id="btnAnalyze" onclick="sendForAnalysis()" disabled style="
-                background: #1e3a8a; color: #93c5fd; border: none; border-radius: 0.6rem;
-                padding: 0.5rem 1.05rem; font-weight: 600; cursor: not-allowed;
-            ">Analizar</button>
-        </div>
-        <div id="vidStatus" style="font-size: 0.82rem; color: #d1d5db; margin-bottom: 0.6rem;">
-            Pulsa Grabar video para iniciar la camara y el microfono.
-        </div>
-        <video id="vidPreview" autoplay muted playsinline style="
-            width: 100%; max-width: 340px; border-radius: 0.75rem; border: 1px solid #1f2937; background: #030712;
-        "></video>
-    </div>
-    <script>
-        let recorder = null;
-        let chunks = [];
-        let stream = null;
-        let lastBlob = null;
-
-        function notifyStreamlit(val) {
-            window.parent.postMessage({
-                isStreamlitMessage: true,
-                type: "streamlit:setComponentValue",
-                value: val
-            }, "*");
-        }
-
-        window.addEventListener("load", () => {
-            window.parent.postMessage({
-                isStreamlitMessage: true,
-                type: "streamlit:componentReady",
-                apiVersion: 1
-            }, "*");
-        });
-
-        async function startVid() {
-            const btnStart = document.getElementById("btnStart");
-            const btnStop = document.getElementById("btnStop");
-            const btnAnalyze = document.getElementById("btnAnalyze");
-            const status = document.getElementById("vidStatus");
-            const vid = document.getElementById("vidPreview");
-
-            chunks = [];
-            lastBlob = null;
-            btnAnalyze.disabled = true;
-            btnAnalyze.style.background = "#1e3a8a";
-            btnAnalyze.style.color = "#93c5fd";
-            btnAnalyze.style.cursor = "not-allowed";
-
-            try {
-                stream = await navigator.mediaDevices.getUserMedia({
-                    video: { facingMode: "user", width: { ideal: 480 }, height: { ideal: 270 }, frameRate: { ideal: 20 } },
-                    audio: true
-                });
-                vid.srcObject = stream;
-                vid.muted = true;
-                vid.controls = false;
-
-                const mimeChoice = MediaRecorder.isTypeSupported("video/webm;codecs=vp8,opus")
-                    ? "video/webm;codecs=vp8,opus"
-                    : (MediaRecorder.isTypeSupported("video/webm") ? "video/webm" : "");
-
-                const options = { audioBitsPerSecond: 48000, videoBitsPerSecond: 250000 };
-                if (mimeChoice) options.mimeType = mimeChoice;
-
-                recorder = new MediaRecorder(stream, options);
-                recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
-                recorder.onstop = () => {
-                    const blobType = (recorder.mimeType || "video/webm").split(";")[0];
-                    lastBlob = new Blob(chunks, { type: blobType });
-                    const url = URL.createObjectURL(lastBlob);
-                    stream.getTracks().forEach(t => t.stop());
-
-                    vid.srcObject = null;
-                    vid.muted = false;
-                    vid.controls = true;
-                    vid.src = url;
-
-                    btnAnalyze.disabled = false;
-                    btnAnalyze.style.background = "#1d4ed8";
-                    btnAnalyze.style.color = "#ffffff";
-                    btnAnalyze.style.cursor = "pointer";
-                    status.textContent = "Video detenido. Pulsa Analizar para ver que mejorar.";
-                    status.style.color = "#60a5fa";
-                };
-
-                recorder.start();
-                btnStart.disabled = true;
-                btnStart.style.opacity = "0.5";
-                btnStop.disabled = false;
-                btnStop.style.background = "#dc2626";
-                btnStop.style.color = "#ffffff";
-                btnStop.style.cursor = "pointer";
-                status.textContent = "Grabando video...";
-                status.style.color = "#f87171";
-            } catch (err) {
-                status.textContent = "Error al abrir camara/microfono: " + err.message;
-                status.style.color = "#f87171";
+elif record_mode == "Cargar Video":
+    uploaded_video = st.file_uploader(
+        "Sube tu video",
+        type=["mp4", "mov", "webm", "m4v"],
+        label_visibility="collapsed"
+    )
+    if uploaded_video is not None:
+        st.video(uploaded_video)
+        if client is not None and st.button("Analizar", key="btn_analizar_video"):
+            ext = (uploaded_video.name.split(".")[-1] or "mp4").lower()
+            mime_map = {
+                "mp4": "video/mp4",
+                "mov": "video/quicktime",
+                "webm": "video/webm",
+                "m4v": "video/mp4",
             }
-        }
-
-        function stopVid() {
-            const btnStart = document.getElementById("btnStart");
-            const btnStop = document.getElementById("btnStop");
-            if (recorder && recorder.state === "recording") recorder.stop();
-            btnStart.disabled = false;
-            btnStart.style.opacity = "1";
-            btnStop.disabled = true;
-            btnStop.style.background = "#374151";
-            btnStop.style.color = "#9ca3af";
-            btnStop.style.cursor = "not-allowed";
-        }
-
-        function sendForAnalysis() {
-            if (!lastBlob) return;
-            const status = document.getElementById("vidStatus");
-            const btnAnalyze = document.getElementById("btnAnalyze");
-            btnAnalyze.disabled = true;
-            status.textContent = "Analizando...";
-            status.style.color = "#60a5fa";
-
-            const reader = new FileReader();
-            reader.onloadend = () => {
-                const b64 = reader.result.split(",")[1];
-                notifyStreamlit({
-                    ts: Date.now(),
-                    mimeType: lastBlob.type || "video/webm",
-                    base64: b64
-                });
-            };
-            reader.readAsDataURL(lastBlob);
-        }
-    </script>
-    """, height=320)
-
-    if isinstance(video_payload, dict) and video_payload.get("base64") and client is not None:
-        last_ts = st.session_state.get("last_analyzed_video_ts")
-        if video_payload.get("ts") != last_ts:
+            mime_type = uploaded_video.type or mime_map.get(ext, "video/mp4")
             with st.spinner("Analizando..."):
-                st.session_state["last_analyzed_video_ts"] = video_payload.get("ts")
                 try:
-                    video_bytes = base64.b64decode(video_payload["base64"])
-                    mime_type = video_payload.get("mimeType") or "video/webm"
-                    st.session_state["last_video_feedback"] = run_fast_feedback(
-                        video_bytes,
+                    feedback = analyze_media(
+                        bytes(uploaded_video.getbuffer()),
                         mime_type,
-                        final_context
+                        ext,
+                        final_context,
                     )
+                    st.session_state["last_feedback"] = feedback
+                    st.session_state["last_error"] = None
                 except Exception as e:
                     clean_error = "".join(c if ord(c) < 128 else " " for c in str(e))
-                    st.error(f"Error al analizar: {clean_error}")
+                    st.session_state["last_error"] = f"Error al analizar: {clean_error}"
 
-    if st.session_state.get("last_video_feedback"):
-        st.markdown("---")
-        st.markdown("### Qué debes mejorar")
-        st.write(st.session_state["last_video_feedback"])
+if st.session_state.get("last_error"):
+    st.error(st.session_state["last_error"])
+
+if st.session_state.get("last_feedback"):
+    st.markdown("---")
+    st.markdown("### Qué debes mejorar")
+    st.write(st.session_state["last_feedback"])
